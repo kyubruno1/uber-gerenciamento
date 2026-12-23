@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>Rota — gestão de ganhos</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#inicio"><span class="brand-mark">r.</span><span>rota<small>GESTÃO DE GANHOS</small></span></a>
+    <div class="nav-label">ESPAÇO DE TRABALHO</div>
+    <nav id="navigation" aria-label="Navegação principal">
+      <button class="nav-item active" data-page="inicio"><span>◫</span> Visão geral</button>
+      <button class="nav-item" data-page="turnos"><span>◷</span> Turnos</button>
+      <button class="nav-item" data-page="despesas"><span>↘</span> Despesas</button>
+      <button class="nav-item" data-page="veiculo"><span>◇</span> Veículo e custos</button>
+      <button class="nav-item" data-page="relatorios"><span>▤</span> Relatórios</button>
+    </nav>
+    <div class="sidebar-note"><span class="status-dot"></span><div><strong>Seus dados estão salvos</strong><small>Neste dispositivo e navegador</small></div></div>
+    <div class="sidebar-bottom">CONTROLE COM CLAREZA <span>v1.0</span></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar"><div class="breadcrumb">Meu espaço <span>/</span> <strong id="crumb">Visão geral</strong></div><div class="top-actions"><span class="today-label" id="todayLabel"></span><button class="avatar" id="avatarButton" aria-label="Conta">M</button></div></header>
+    <section class="content" id="pageContent"></section>
+    <footer class="footer">ROTA <span>·</span> Um jeito simples de cuidar do seu trabalho.</footer>
+  </main>
+  <div id="modalRoot"></div>
+</body>
+</html>
