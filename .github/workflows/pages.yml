@@ -29,6 +29,9 @@ jobs:
         run: |
           mkdir public
           cp index.html app.js styles.css supabase-config.js public/
+          cp manifest.webmanifest sw.js public/
+          mkdir public/icons
+          cp icons/*.png public/icons/
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v3
         with:

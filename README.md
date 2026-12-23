@@ -191,3 +191,7 @@ Abastecimentos e custos fixos pagos entram aqui pela data de pagamento. Provisõ
 3. Registro de despesas.
 4. Dashboard e relatórios com cálculos.
 5. Exportação CSV e refinamento de validações.
+
+## Instalar no celular
+
+O site inclui um manifesto PWA, ícones e service worker. No Android, abra o endereço no Chrome e escolha **Instalar app** ou **Adicionar à tela inicial** no menu. No iPhone, abra no Safari, toque em **Compartilhar → Adicionar à Tela de Início**. O app instalado usa a mesma conta Supabase e precisa de conexão para autenticar e sincronizar.
