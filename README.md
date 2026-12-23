@@ -28,7 +28,7 @@ Os valores são inseridos manualmente. O MVP ainda não importa dados da Uber e 
 1. Crie um projeto no Supabase e escolha uma região próxima (São Paulo, se disponível).
 2. No painel, abra **SQL Editor → New query**, cole o conteúdo de `supabase-schema.sql` e execute. A tabela guarda um documento por usuário; RLS limita leitura e escrita ao usuário autenticado.
 3. Em **Authentication → URL Configuration**, defina como **Site URL** o endereço local de desenvolvimento ou o endereço final do GitHub Pages. Adicione os mesmos endereços em **Redirect URLs**. Para Pages de projeto, use a URL completa, incluindo `/nome-do-repositorio/`.
-4. Em **Authentication → Sign In / Providers**, confirme que **Email** está habilitado. O app usa link de acesso por e-mail.
+4. Em **Authentication → Sign In / Providers**, confirme que **Email** está habilitado. O app usa link de acesso por e-mail. Em **Authentication → Settings** (a seção de configurações gerais de Auth), desligue **Allow new users to sign up** para aceitar apenas contas existentes. O app também solicita que o Supabase não crie uma conta durante o login.
 5. Em **Project Settings → API Keys** (ou **Connect**, conforme a versão do painel), copie a **Project URL** e a **publishable key** para `supabase-config.js`.
 6. Abra o app e entre com seu e-mail. Se houver registros locais neste navegador, o app oferece copiá-los para a nuvem na primeira entrada.
 
