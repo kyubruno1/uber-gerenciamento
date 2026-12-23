@@ -20,8 +20,9 @@ O GitHub Pages é uma boa opção para manter este MVP acessível porque ele é 
 - Cadastro e exclusão de despesas, com indicação se entram no lucro ou apenas no caixa.
 - Configuração de combustível por despesa real ou estimativa por km, provisões de manutenção e pneus e custos fixos mensais.
 - Relatório por intervalo e exportação CSV.
+- Importação de extratos Uber em CSV com mapeamento de colunas, prévia, deduplicação por ID da viagem e remoção por lote.
 
-Os valores são inseridos manualmente. O MVP ainda não importa dados da Uber e não oferece conta ou sincronização.
+Despesas e turnos permanecem editáveis manualmente. A importação CSV lê o arquivo no navegador, não o envia a outro serviço e salva as viagens na conta Supabase do motorista.
 
 ## Conectar o Supabase
 
