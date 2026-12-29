@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rota Copiloto</string>
+    <string name="accessibility_service_label">Rota Copiloto (leitura de corridas)</string>
+    <string name="accessibility_service_description">Lê passivamente os dados das ofertas da Uber (valor, km e tempo) para calcular lucro líquido em tempo real e registrar corridas aceitas. Não clica nem aceita corridas automaticamente.</string>
+</resources>

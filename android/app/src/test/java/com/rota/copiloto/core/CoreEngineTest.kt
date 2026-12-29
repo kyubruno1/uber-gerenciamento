@@ -1,0 +1,163 @@
+package com.rota.copiloto.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreEngineTest {
+
+    private val defaultSettings = PricingSettings(
+        fuelMethod = "estimate",
+        consumptionKmPerL = 10.0,
+        fuelPricePerL = 6.00, // R$ 0,60 / km
+        maintenancePerKm = 0.20,
+        tiresPerKm = 0.10, // total R$ 0,90 / km
+        greenMinPerKm = 2.00,
+        yellowMinPerKm = 1.40,
+        greenMinPerHour = 40.0,
+        yellowMinPerHour = 28.0,
+        greenMinNetProfit = 10.0
+    )
+
+    @Test
+    fun calculatesNetProfitAndGreenRating() {
+        val offer = RideOffer(
+            grossFare = 30.0,
+            pickupKm = 1.5,
+            tripKm = 8.5, // total 10 km -> cost R$ 9.00, net R$ 21.00
+            pickupMinutes = 5.0,
+            tripMinutes = 20.0 // 25 min -> R$ 50.40/h net
+        )
+        val eval = RideCalculator.evaluate(offer, defaultSettings)
+
+        assertEquals(9.00, eval.totalCost, 0.01)
+        assertEquals(21.00, eval.netProfit, 0.01)
+        assertEquals(3.00, eval.grossPerKm!!, 0.01)
+        assertEquals(2.10, eval.netPerKm!!, 0.01)
+        assertEquals(TrafficRating.GREEN, eval.rating)
+    }
+
+    @Test
+    fun flagsRedWhenNetProfitNegative() {
+        val offer = RideOffer(
+            grossFare = 8.0,
+            pickupKm = 3.0,
+            tripKm = 8.0, // 11 km -> cost R$ 9.90
+            pickupMinutes = 8.0,
+            tripMinutes = 18.0
+        )
+        val eval = RideCalculator.evaluate(offer, defaultSettings)
+
+        assertTrue(eval.netProfit < 0)
+        assertEquals(TrafficRating.RED, eval.rating)
+    }
+
+    @Test
+    fun flagsYellowWhenBetweenThresholds() {
+        val offer = RideOffer(
+            grossFare = 18.0,
+            pickupKm = 1.0,
+            tripKm = 9.0, // 10 km -> R$ 1.80/km gross (between 1.40 and 2.00), net R$ 9.00
+            pickupMinutes = 3.0,
+            tripMinutes = 15.0 // 18 min -> R$ 30/h net
+        )
+        val eval = RideCalculator.evaluate(offer, defaultSettings)
+        assertEquals(TrafficRating.YELLOW, eval.rating)
+    }
+
+    @Test
+    fun parsesPortugueseTwoLegUberOffer() {
+        val lines = listOf(
+            "UberX",
+            "Exclusivo",
+            "R$ 24,50",
+            "+R$ 3,00 dinâmico incluso",
+            "1,8 km (5 min) até o embarque",
+            "Rua das Palmeiras, 120 - Centro",
+            "8,2 km (18 min) de viagem",
+            "Av. Paulista, 1000 - Bela Vista",
+            "Aceitar"
+        )
+        val parsed = UberOfferParser.parse(lines, nowMs = 1_000L)
+
+        assertEquals(ScreenKind.OFFER, parsed.kind)
+        assertNotNull(parsed.offer)
+        val offer = parsed.offer!!
+        assertEquals(24.50, offer.grossFare, 0.01)
+        assertEquals("UberX", offer.category)
+        assertEquals(1.8, offer.pickupKm, 0.01)
+        assertEquals(8.2, offer.tripKm, 0.01)
+        assertEquals(10.0, offer.totalKm, 0.01)
+        assertEquals(23.0, offer.totalMinutes, 0.01)
+        assertTrue(offer.destinationAddress.contains("Paulista"))
+    }
+
+    @Test
+    fun parsesMetersCorrectly() {
+        val lines = listOf(
+            "Comfort",
+            "R$ 19,00",
+            "850 m (3 min)",
+            "5,1 km (14 min)",
+            "Aceitar"
+        )
+        val parsed = UberOfferParser.parse(lines, nowMs = 2_000L)
+        assertEquals(ScreenKind.OFFER, parsed.kind)
+        assertEquals(0.85, parsed.offer!!.pickupKm, 0.01)
+        assertEquals(5.1, parsed.offer!!.tripKm, 0.01)
+    }
+
+    @Test
+    fun lifecycleDetectsAcceptAndComplete() {
+        val tracker = RideLifecycleTracker(
+            acceptWindowMs = 45_000L,
+            minTripDurationBeforeCompleteMs = 30_000L
+        )
+
+        val offerScreen = UberOfferParser.parse(
+            listOf("UberX", "R$ 32,00", "1,2 km (4 min)", "9,8 km (22 min)", "Aceitar"),
+            nowMs = 10_000L
+        )
+        val shownEvents = tracker.onScreenParsed(offerScreen, defaultSettings, nowMs = 10_000L)
+        assertEquals(1, shownEvents.size)
+        assertTrue(shownEvents[0] is TrackerEvent.OfferShown)
+
+        val activeScreen = UberOfferParser.parse(
+            listOf("Indo buscar João", "Navegar", "Confirmar chegada"),
+            nowMs = 16_000L
+        )
+        val acceptEvents = tracker.onScreenParsed(activeScreen, defaultSettings, nowMs = 16_000L)
+        assertEquals(1, acceptEvents.size)
+        val accepted = acceptEvents[0] as TrackerEvent.RideAccepted
+        assertEquals(32.00, accepted.ride.offeredFare, 0.01)
+        assertEquals(RideStatus.ACCEPTED, accepted.ride.status)
+
+        val idleScreen = UberOfferParser.parse(
+            listOf("Você está online", "Buscando viagens"),
+            nowMs = 60_000L
+        )
+        val completeEvents = tracker.onScreenParsed(idleScreen, defaultSettings, nowMs = 60_000L)
+        assertEquals(1, completeEvents.size)
+        val completed = completeEvents[0] as TrackerEvent.RideCompleted
+        assertEquals(RideStatus.COMPLETED, completed.ride.status)
+    }
+
+    @Test
+    fun lifecycleDetectsRefusedOffer() {
+        val tracker = RideLifecycleTracker()
+        val offerScreen = UberOfferParser.parse(
+            listOf("UberX", "R$ 10,00", "2,0 km (6 min)", "6,0 km (18 min)", "Aceitar"),
+            nowMs = 1_000L
+        )
+        tracker.onScreenParsed(offerScreen, defaultSettings, nowMs = 1_000L)
+
+        val idleScreen = UberOfferParser.parse(
+            listOf("Você está online", "Procurando viagens"),
+            nowMs = 5_000L
+        )
+        val events = tracker.onScreenParsed(idleScreen, defaultSettings, nowMs = 5_000L)
+        assertEquals(1, events.size)
+        assertTrue(events[0] is TrackerEvent.OfferRefused)
+    }
+}
