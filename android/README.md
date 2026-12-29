@@ -1,0 +1,48 @@
+# Rota Copiloto (Android)
+
+App Android nativo em Kotlin + Jetpack Compose que funciona como copiloto somente-leitura para o **Uber Driver**:
+
+- Lê ofertas de corrida na tela (`AccessibilityService`, sem clicar nem aceitar/recusar automaticamente).
+- Calcula **lucro líquido**, **custo total**, **R$/km bruto**, **R$/km líquido** e **R$/hora líquido** em tempo real.
+- Exibe card flutuante **semáforo** (`Verde` / `Amarela` / `Vermelha`) arrastável por cima da Uber.
+- Detecta automaticamente quando uma oferta vira corrida aceita e registra localmente + mostra notificação rápida com **Confirmar / Ajustar / Descartar**.
+- Sincroniza corridas em uma tabela própria (`public.auto_rides`) no mesmo **Supabase** do Rota web, sem sobrescrever `driver_data`.
+- Inclui **Simulador + teste de texto da Uber** e **Modo diagnóstico** local para facilitar ajustes caso a Uber mude o layout do card.
+
+## 1. Preparar o Supabase
+
+1. No painel do Supabase, abra **SQL Editor** e execute o arquivo [`../supabase-schema.sql`](../supabase-schema.sql) para criar a tabela `public.auto_rides` (mantendo `driver_data` intacta).
+2. Em **Authentication → URL Configuration → Redirect URLs**, adicione:
+   `rota://auth/callback`
+3. Opcional: defina uma senha para sua conta em **Authentication → Users** para entrar sem depender da cota de 2 e-mails/hora do envio padrão do Supabase.
+
+## 2. Baixar o APK compilado
+
+Sem precisar instalar o Android Studio:
+
+1. No GitHub, abra a aba **Actions → Build Rota Copiloto Android APK**.
+2. Abra a execução mais recente concluída com sucesso.
+3. Baixe o artifact **`rota-copiloto-debug-apk`**, extraia o `.apk` e instale no celular Android.
+
+Para compilar localmente com Android Studio ou Gradle 8.10+ e JDK 17:
+
+```bash
+cd android
+gradle testDebugUnitTest assembleDebug
+```
+
+## 3. Ativar permissões no celular Android
+
+1. Abra o **Rota Copiloto** e vá em **Ajustes → 1. Permissões obrigatórias**.
+2. **Android 13 ou superior (instalação por APK fora da Play Store):** toque em **Info do app**, depois no menu ⋮ (canto superior direito) e selecione **Permitir configurações restritas**.
+3. Volte e ative:
+   - **Acessibilidade** → `Rota Copiloto (leitura de corridas)`
+   - **Sobreposição de tela** (card flutuante)
+   - **Notificações**
+4. Na aba **Hoje**, toque em **Testar card** para confirmar que o semáforo aparece por cima da tela.
+
+## 4. Segurança e limitações
+
+- **Estritamente somente leitura:** `canPerformGestures="false"`. O serviço nunca clica, não aceita e não recusa corridas automaticamente.
+- **Mudanças de layout da Uber:** se alguma oferta não for lida corretamente, ative **Diagnóstico de layout da Uber** em Ajustes, receba uma oferta, copie o texto capturado e ajuste as regexes em `core/UberOfferParser.kt`.
+- **Reconciliação de valores:** gorjetas, pedágios ou alterações durante a corrida podem diferir da oferta inicial; use o botão **Ajustar** na notificação, no app Android ou no Rota web (**Turnos → Corridas capturadas**).
