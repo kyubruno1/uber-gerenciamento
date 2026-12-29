@@ -326,4 +326,12 @@ class CoreEngineTest {
         assertEquals(8, buckets.first().hour)
         assertEquals(90.0, buckets.first().avgNetPerHour!!, 0.01)
     }
+
+    @Test
+    fun comparesSemanticVersionsProperly() {
+        assertTrue(VersionCheck.isNewer("v0.2.1", "0.2.0"))
+        assertTrue(VersionCheck.isNewer("v1.0.0", "0.9.9"))
+        assertTrue(!VersionCheck.isNewer("v0.2.0", "0.2.0"))
+        assertTrue(!VersionCheck.isNewer("v0.1.9", "0.2.0"))
+    }
 }

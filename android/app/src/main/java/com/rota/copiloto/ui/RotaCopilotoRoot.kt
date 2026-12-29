@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +79,11 @@ import com.rota.copiloto.core.RideOffer
 import com.rota.copiloto.core.RideStatus
 import com.rota.copiloto.core.TrafficRating
 import com.rota.copiloto.core.UberOfferParser
+import com.rota.copiloto.data.AppReleaseInfo
+import com.rota.copiloto.data.AppUpdater
 import com.rota.copiloto.data.RideRepository
+import com.rota.copiloto.data.UpdateCheckResult
+import kotlinx.coroutines.launch
 import com.rota.copiloto.service.MapIntents
 import com.rota.copiloto.service.OverlayController
 import com.rota.copiloto.service.RideNotificationManager
@@ -131,6 +136,19 @@ fun RotaCopilotoRoot(
     var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var a11yAllowed by remember { mutableStateOf(isAccessibilityEnabledInSystem(context)) }
     var batteryOk by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var updateProgress by remember { mutableStateOf<Float?>(null) }
+    var updateMessage by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        when (val res = AppUpdater.checkLatestRelease()) {
+            is UpdateCheckResult.Found -> if (res.info.isUpdateAvailable) {
+                availableUpdate = res.info
+            }
+            else -> Unit
+        }
+    }
 
     val settings by repo.settings.collectAsState()
     val rides by repo.rides.collectAsState()
@@ -212,6 +230,23 @@ fun RotaCopilotoRoot(
                     overlayAllowed = overlayAllowed,
                     a11yAllowed = a11yAllowed || a11yConnected,
                     batteryOk = batteryOk,
+                    availableUpdate = availableUpdate,
+                    updateProgress = updateProgress,
+                    updateMessage = updateMessage,
+                    onInstallUpdate = { info ->
+                        scope.launch {
+                            updateProgress = 0f
+                            updateMessage = "Baixando ${info.versionTag}…"
+                            val res = AppUpdater.downloadAndInstall(context, info.apkUrl) { p ->
+                                updateProgress = p
+                            }
+                            updateProgress = null
+                            updateMessage = res.fold(
+                                onSuccess = { "Instalador aberto. Toque em Atualizar." },
+                                onFailure = { it.localizedMessage ?: "Falha ao baixar atualização." }
+                            )
+                        }
+                    },
                     cloudEmail = session?.email,
                     syncMessage = syncMessage,
                     onTogglePause = { repo.toggleReadingPaused() },
@@ -331,6 +366,10 @@ private fun TodayTab(
     overlayAllowed: Boolean,
     a11yAllowed: Boolean,
     batteryOk: Boolean,
+    availableUpdate: AppReleaseInfo? = null,
+    updateProgress: Float? = null,
+    updateMessage: String = "",
+    onInstallUpdate: (AppReleaseInfo) -> Unit = {},
     cloudEmail: String?,
     syncMessage: String,
     onTogglePause: () -> Unit,
@@ -362,6 +401,48 @@ private fun TodayTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { Spacer(Modifier.height(8.dp)) }
+        val upd = availableUpdate
+        if (upd != null) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0C2A3B)),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Atualização disponível: ${upd.versionTag}",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            "Instala por cima sem perder corridas, login nem permissões.",
+                            color = Color(0xFFBAE6FD),
+                            fontSize = 12.sp
+                        )
+                        if (updateProgress != null) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Color(0xFF38BDF8)
+                            )
+                        } else {
+                            Button(
+                                onClick = { onInstallUpdate(upd) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                            ) {
+                                Text("Atualizar agora")
+                            }
+                        }
+                        if (updateMessage.isNotBlank()) {
+                            Text(updateMessage, color = RotaColors.TextSecondary, fontSize = 11.5.sp)
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
