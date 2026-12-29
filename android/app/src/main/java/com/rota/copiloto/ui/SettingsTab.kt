@@ -50,10 +50,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.rota.copiloto.BuildConfig
 import com.rota.copiloto.core.RideCalculator
 import com.rota.copiloto.core.RideOffer
 import com.rota.copiloto.data.ApiResult
+import com.rota.copiloto.data.AppReleaseInfo
+import com.rota.copiloto.data.AppUpdater
 import com.rota.copiloto.data.RideRepository
+import com.rota.copiloto.data.UpdateCheckResult
 import com.rota.copiloto.service.OverlayController
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -148,6 +152,9 @@ fun SettingsTab(
         mutableStateOf("%.0f".format(ptBr, v))
     }
     var saveFeedback by remember { mutableStateOf("") }
+    var updateInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var updateStatus by remember { mutableStateOf("") }
+    var updateProgress by remember { mutableStateOf<Float?>(null) }
 
     Column(
         modifier = Modifier
@@ -594,7 +601,82 @@ fun SettingsTab(
         }
 
         // 9. Diagnostic capture (in case Uber changes card text)
-        SectionCard("9. Diagnóstico de layout da Uber") {
+        SectionCard("9. Atualizações do app (v${BuildConfig.VERSION_NAME})") {
+            Text(
+                "Atualiza por cima com a mesma assinatura — mantém dados, login e permissões.",
+                color = RotaColors.TextSecondary,
+                fontSize = 12.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            updateStatus = "Verificando…"
+                            when (val res = AppUpdater.checkLatestRelease()) {
+                                is UpdateCheckResult.Found -> {
+                                    updateInfo = res.info
+                                    updateStatus = if (res.info.isUpdateAvailable) {
+                                        "Nova versão encontrada: ${res.info.versionTag}"
+                                    } else {
+                                        "Você já está na versão mais recente (${res.info.versionTag})."
+                                    }
+                                }
+                                is UpdateCheckResult.NoReleaseYet -> {
+                                    updateInfo = null
+                                    updateStatus = res.message
+                                }
+                                is UpdateCheckResult.Error -> {
+                                    updateInfo = null
+                                    updateStatus = res.message
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Verificar")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_PAGE_URL))
+                        context.startActivity(intent)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Ver Releases")
+                }
+            }
+            val found = updateInfo
+            if (found != null && found.isUpdateAvailable) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            updateProgress = 0f
+                            updateStatus = "Baixando ${found.versionTag}…"
+                            val res = AppUpdater.downloadAndInstall(context, found.apkUrl) { p ->
+                                updateProgress = p
+                            }
+                            updateProgress = null
+                            updateStatus = res.fold(
+                                onSuccess = { "Instalador aberto. Toque em Atualizar." },
+                                onFailure = { it.localizedMessage ?: "Falha ao baixar." }
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (updateProgress != null) "Baixando… ${((updateProgress ?: 0f) * 100).toInt()}%"
+                        else "Baixar e instalar ${found.versionTag}"
+                    )
+                }
+            }
+            if (updateStatus.isNotBlank()) {
+                Text(updateStatus, color = RotaColors.TextSecondary, fontSize = 12.sp)
+            }
+        }
+
+        SectionCard("10. Diagnóstico de layout da Uber") {
             ToggleRow(
                 title = "Salvar texto bruto localmente para diagnóstico",
                 checked = settings.diagnosticCaptureEnabled,

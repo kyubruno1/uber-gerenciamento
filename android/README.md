@@ -18,13 +18,14 @@ App Android nativo em Kotlin + Jetpack Compose que funciona como copiloto soment
    `rota://auth/callback`
 3. Opcional: defina uma senha para sua conta em **Authentication → Users** para entrar sem depender da cota de 2 e-mails/hora do envio padrão do Supabase.
 
-## 2. Baixar o APK compilado
+## 2. Baixar e atualizar o APK (GitHub Releases)
 
-Sem precisar instalar o Android Studio:
+Sem precisar instalar o Android Studio e sem `.zip`:
 
-1. No GitHub, abra a aba **Actions → Build Rota Copiloto Android APK**.
-2. Abra a execução mais recente concluída com sucesso.
-3. Baixe o artifact **`rota-copiloto-debug-apk`**, extraia o `.apk` e instale no celular Android.
+1. Abra a aba **Releases** do repositório no GitHub e toque diretamente em **`rota-copiloto.apk`** para baixar.
+2. As versões publicadas pela branch `main` usam **assinatura fixa** (via GitHub Secrets) — quando sair uma versão nova, o próprio app avisa em **Hoje** / **Ajustes → Atualizações**, baixa o `.apk` e instala **por cima**, mantendo dados, login e permissões.
+
+> **Primeira troca de debug para release assinado:** como os APKs antigos usavam assinatura temporária de debug, essa única vez será preciso desinstalar a versão debug antiga antes de instalar o primeiro `rota-copiloto.apk` assinado. Daqui para frente todas as atualizações instalam por cima!
 
 Para compilar localmente com Android Studio ou Gradle 8.10+ e JDK 17:
 
