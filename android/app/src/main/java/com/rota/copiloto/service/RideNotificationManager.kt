@@ -17,8 +17,10 @@ import java.util.Locale
 
 object RideNotificationManager {
 
-    const val CHANNEL_ID = "rota_auto_rides"
-    const val OFFER_CHANNEL_ID = "rota_offer_alerts"
+    const val CHANNEL_ID = "rota_auto_rides_silent"
+    const val OFFER_CHANNEL_ID = "rota_offer_alerts_silent"
+    private const val LEGACY_CHANNEL_ID = "rota_auto_rides"
+    private const val LEGACY_OFFER_CHANNEL_ID = "rota_offer_alerts"
     const val OFFER_NOTIFICATION_ID = 99100
     const val EXTRA_RIDE_ID = "extra_ride_id"
     const val ACTION_CONFIRM = "com.rota.copiloto.ACTION_CONFIRM"
@@ -28,22 +30,34 @@ object RideNotificationManager {
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // Remove canais antigos de alta prioridade para evitar pop-up na frente do card.
+        runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
+        runCatching { manager.deleteNotificationChannel(LEGACY_OFFER_CHANNEL_ID) }
+
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "Corridas registradas",
-                NotificationManager.IMPORTANCE_HIGH
+                "Corridas registradas (silencioso)",
+                NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Notifica corridas aceitas/finalizadas com atalhos para mapas, confirmar ou ajustar."
+                description = "Fica apenas no menu de notificações com atalhos para mapas, confirmar ou ajustar."
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
             }
         )
         manager.createNotificationChannel(
             NotificationChannel(
                 OFFER_CHANNEL_ID,
-                "Ofertas em tempo real",
-                NotificationManager.IMPORTANCE_HIGH
+                "Ofertas (só na gaveta)",
+                NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Mostra resumo da oferta com botões para abrir mapa do embarque e desembarque."
+                description = "Fica apenas no menu de notificações (sem aparecer na frente do card) com botões para mapa do embarque e desembarque."
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
             }
         )
     }
@@ -94,7 +108,9 @@ object RideNotificationManager {
             .setContentTitle(title)
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setTimeoutAfter(25_000L)
             .setContentIntent(openAppPending)
@@ -154,7 +170,9 @@ object RideNotificationManager {
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(editPending)
 

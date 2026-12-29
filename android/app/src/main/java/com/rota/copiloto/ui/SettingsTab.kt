@@ -340,7 +340,7 @@ fun SettingsTab(
                 onChange = { repo.updateSettings(settings.copy(overlayEnabled = it)) }
             )
             ToggleRow(
-                title = "Notificação de oferta com botões de mapa",
+                title = "Notificação silenciosa (só no menu) com botões de mapa",
                 checked = settings.offerNotificationsEnabled,
                 onChange = { repo.updateSettings(settings.copy(offerNotificationsEnabled = it)) }
             )
