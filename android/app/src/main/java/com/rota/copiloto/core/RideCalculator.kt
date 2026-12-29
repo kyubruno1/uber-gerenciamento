@@ -10,7 +10,9 @@ object RideCalculator {
             totalKm = offer.totalKm,
             totalMinutes = offer.totalMinutes,
             settings = settings,
-            passengerRating = offer.passengerRating
+            passengerRating = offer.passengerRating,
+            pickupAddress = offer.pickupAddress,
+            destinationAddress = offer.destinationAddress
         )
     }
 
@@ -19,7 +21,9 @@ object RideCalculator {
         totalKm: Double,
         totalMinutes: Double,
         settings: PricingSettings,
-        passengerRating: Double? = null
+        passengerRating: Double? = null,
+        pickupAddress: String = "",
+        destinationAddress: String = ""
     ): RideEvaluation {
         val safeKm = totalKm.coerceAtLeast(0.0)
         val safeMin = totalMinutes.coerceAtLeast(0.0)
@@ -41,13 +45,21 @@ object RideCalculator {
         val grossPerHour = if (hours > 0.0) roundMoney(grossFare / hours) else null
         val netPerHour = if (hours > 0.0) roundMoney(netProfit / hours) else null
 
-        val (rating, reason) = classify(
+        val (baseRating, baseReason) = classify(
             netProfit = netProfit,
             grossPerKm = grossPerKm,
             netPerKm = netPerKm,
             netPerHour = netPerHour,
             settings = settings
         )
+
+        val areaMatch = AreaMatcher.match(pickupAddress, destinationAddress, settings)
+        val rating = if (areaMatch.kind == AreaMatchKind.AVOID) TrafficRating.RED else baseRating
+        val reason = when (areaMatch.kind) {
+            AreaMatchKind.AVOID -> "Região para evitar: ${areaMatch.keyword}"
+            AreaMatchKind.HOME -> "Perto de casa (${areaMatch.keyword}) · $baseReason"
+            AreaMatchKind.NONE -> baseReason
+        }
 
         val kmRating = when {
             grossPerKm == null -> TrafficRating.YELLOW
@@ -85,6 +97,7 @@ object RideCalculator {
             kmRating = kmRating,
             hourRating = hourRating,
             passengerRatingStatus = passengerStatus,
+            areaMatch = areaMatch,
             reason = reason
         )
     }

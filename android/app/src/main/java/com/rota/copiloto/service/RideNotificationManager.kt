@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.rota.copiloto.R
+import com.rota.copiloto.core.AreaMatchKind
 import com.rota.copiloto.core.RecordedRide
 import com.rota.copiloto.core.RideEvaluation
 import com.rota.copiloto.core.RideOffer
@@ -42,13 +43,13 @@ object RideNotificationManager {
                 "Ofertas em tempo real",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Mostra resumo estilo GigU da oferta com botões para abrir mapa do embarque e desembarque."
+                description = "Mostra resumo da oferta com botões para abrir mapa do embarque e desembarque."
             }
         )
     }
 
     /**
-     * Notificação estilo GigU quando uma oferta toca:
+     * Notificação rápida quando uma oferta toca:
      * exibe R$/km, R$/h, lucro líquido, nota do passageiro e atalhos para os mapas.
      */
     fun showOfferNotification(context: Context, offer: RideOffer, eval: RideEvaluation) {
@@ -65,7 +66,12 @@ object RideNotificationManager {
         )
 
         val ratingPart = offer.passengerRating?.let { " · ★ %.2f".format(ptBr, it) } ?: ""
-        val title = "${eval.rating.label.uppercase(ptBr)} · Líq. R$ %.2f · %s%s".format(
+        val areaPrefix = when (eval.areaMatch.kind) {
+            AreaMatchKind.AVOID -> "⚠ EVITAR · "
+            AreaMatchKind.HOME -> "🏠 CASA · "
+            AreaMatchKind.NONE -> ""
+        }
+        val title = "$areaPrefix${eval.rating.label.uppercase(ptBr)} · Líq. R$ %.2f · %s%s".format(
             ptBr,
             eval.netProfit,
             offer.category,
@@ -153,7 +159,7 @@ object RideNotificationManager {
             .setContentIntent(editPending)
 
         if (!completed && (ride.pickupAddress.isNotBlank() || ride.destinationAddress.isNotBlank())) {
-            // Na corrida aceita, prioriza atalhos de mapa igual ao GigU + Ajustar.
+            // Na corrida aceita, prioriza atalhos de mapa + Ajustar.
             if (ride.pickupAddress.isNotBlank()) {
                 builder.addAction(0, "Embarque", mapPendingIntent(context, notifId + 10, ride.pickupAddress))
             }

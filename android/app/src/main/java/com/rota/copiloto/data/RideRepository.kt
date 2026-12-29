@@ -65,9 +65,44 @@ class RideRepository(context: Context) {
         _accessibilityActive.value = active
     }
 
-    fun updateSettings(newSettings: PricingSettings) {
+    fun updateSettings(newSettings: PricingSettings, pushToCloud: Boolean = false) {
         store.saveSettings(newSettings)
         _settings.value = newSettings
+        if (pushToCloud && _session.value != null) {
+            scope.launch { pushRotaSettings() }
+        }
+    }
+
+    fun toggleReadingPaused() {
+        val updated = _settings.value.copy(readingPaused = !_settings.value.readingPaused)
+        updateSettings(updated)
+    }
+
+    fun toggleGoHomeMode() {
+        val updated = _settings.value.copy(goHomeMode = !_settings.value.goHomeMode)
+        updateSettings(updated)
+    }
+
+    fun markMaintenanceDone(itemId: String, currentOdoKm: Double) {
+        val updatedItems = _settings.value.maintenanceItems.map { item ->
+            if (item.id == itemId) item.copy(lastOdoKm = currentOdoKm) else item
+        }
+        updateSettings(_settings.value.copy(maintenanceItems = updatedItems), pushToCloud = true)
+    }
+
+    suspend fun pushRotaSettings(): ApiResult<Unit> {
+        val activeSession = ensureFreshSession()
+            ?: return ApiResult.Err("Entre na sua conta Supabase primeiro.")
+        return when (val res = supabase.pushRotaSettings(activeSession, _settings.value)) {
+            is ApiResult.Ok -> {
+                _syncMessage.value = "Metas e custos enviados ao Rota web"
+                res
+            }
+            is ApiResult.Err -> {
+                _syncMessage.value = res.message
+                res
+            }
+        }
     }
 
     fun recordAcceptedRide(ride: RecordedRide) {
@@ -234,7 +269,11 @@ class RideRepository(context: Context) {
     private fun applyAutoFuelToSettings() {
         val summary = FuelCalculator.summarize(_fuelLogs.value)
         _fuelSummary.value = summary
-        val applied = FuelCalculator.applyToSettings(_settings.value, summary)
+        val maxOdo = _fuelLogs.value.filter { !it.deleted && it.odometerKm > 0.0 }
+            .maxOfOrNull { it.odometerKm } ?: 0.0
+        val applied = FuelCalculator.applyToSettings(_settings.value, summary).let { s ->
+            if (maxOdo > s.currentOdometerFallbackKm) s.copy(currentOdometerFallbackKm = maxOdo) else s
+        }
         if (applied != _settings.value) {
             store.saveSettings(applied)
             _settings.value = applied

@@ -63,7 +63,8 @@ import kotlin.math.roundToInt
 fun SettingsTab(
     repo: RideRepository,
     overlayAllowed: Boolean,
-    a11yAllowed: Boolean
+    a11yAllowed: Boolean,
+    batteryOk: Boolean
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,6 +127,26 @@ fun SettingsTab(
     var passYellow by remember(settings.passengerYellowMinRating) {
         mutableStateOf("%.2f".format(ptBr, settings.passengerYellowMinRating))
     }
+    var avoidAreas by remember(settings.avoidAreas) { mutableStateOf(settings.avoidAreas) }
+    var homeAreas by remember(settings.homeAreas) { mutableStateOf(settings.homeAreas) }
+    var goalDaily by remember(settings.dailyGoalAmount) { mutableStateOf("%.0f".format(ptBr, settings.dailyGoalAmount)) }
+    var goalWeekly by remember(settings.weeklyGoalAmount) { mutableStateOf("%.0f".format(ptBr, settings.weeklyGoalAmount)) }
+    var goalMonthly by remember(settings.monthlyGoalAmount) { mutableStateOf("%.0f".format(ptBr, settings.monthlyGoalAmount)) }
+    var odoFallback by remember(settings.currentOdometerFallbackKm) {
+        mutableStateOf(if (settings.currentOdometerFallbackKm > 0.0) "%.0f".format(ptBr, settings.currentOdometerFallbackKm) else "")
+    }
+    var oilInterval by remember(settings.maintenanceItems) {
+        val v = settings.maintenanceItems.firstOrNull { it.id == "oil" }?.intervalKm ?: 10_000.0
+        mutableStateOf("%.0f".format(ptBr, v))
+    }
+    var tiresInterval by remember(settings.maintenanceItems) {
+        val v = settings.maintenanceItems.firstOrNull { it.id == "tires" }?.intervalKm ?: 10_000.0
+        mutableStateOf("%.0f".format(ptBr, v))
+    }
+    var serviceInterval by remember(settings.maintenanceItems) {
+        val v = settings.maintenanceItems.firstOrNull { it.id == "service" }?.intervalKm ?: 20_000.0
+        mutableStateOf("%.0f".format(ptBr, v))
+    }
     var saveFeedback by remember { mutableStateOf("") }
 
     Column(
@@ -177,6 +198,23 @@ fun SettingsTab(
                     }
                 }
             )
+            PermissionRow(
+                title = "Economia de bateria (Sem restrições)",
+                subtitle = if (batteryOk) "Liberada (não fecha em 2º plano)" else "Importante para Samsung/Xiaomi/Motorola não pararem a leitura",
+                ok = batteryOk,
+                actionLabel = "Liberar",
+                onAction = {
+                    runCatching {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        context.startActivity(intent)
+                    }.onFailure {
+                        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                }
+            )
             OutlinedButton(
                 onClick = {
                     val intent = Intent(
@@ -191,8 +229,8 @@ fun SettingsTab(
             }
         }
 
-        // 2. GigU-style Overlay Customization
-        SectionCard("2. Aparência do card (estilo GigU)") {
+        // 2. Overlay Customization
+        SectionCard("2. Aparência do card flutuante") {
             val fs = settings.overlayFontScale
             val op = settings.overlayOpacity
 
@@ -295,9 +333,19 @@ fun SettingsTab(
                 onChange = { repo.updateSettings(settings.copy(overlayEnabled = it)) }
             )
             ToggleRow(
-                title = "Notificação estilo GigU com botões de mapa",
+                title = "Notificação de oferta com botões de mapa",
                 checked = settings.offerNotificationsEnabled,
                 onChange = { repo.updateSettings(settings.copy(offerNotificationsEnabled = it)) }
+            )
+            ToggleRow(
+                title = "Pausar leitura (uso pessoal do carro)",
+                checked = settings.readingPaused,
+                onChange = { repo.updateSettings(settings.copy(readingPaused = it)) }
+            )
+            ToggleRow(
+                title = "Modo voltar pra casa (destaca bairros de casa)",
+                checked = settings.goHomeMode,
+                onChange = { repo.updateSettings(settings.copy(goHomeMode = it)) }
             )
             ToggleRow(
                 title = "Registrar corridas aceitas automaticamente",
@@ -313,13 +361,55 @@ fun SettingsTab(
             )
         }
 
-        // 4. Vehicle costs and thresholds
-        SectionCard("4. Custos e metas do semáforo") {
+        // 4. Vehicle costs, thresholds, areas, goals and maintenance
+        SectionCard("4. Filtros de bairros (separados por vírgula)") {
+            OutlinedTextField(
+                value = avoidAreas,
+                onValueChange = { avoidAreas = it },
+                label = { Text("Regiões para EVITAR (ex.: Bairro X, Zona Y)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = homeAreas,
+                onValueChange = { homeAreas = it },
+                label = { Text("Regiões PERTO DE CASA (ex.: Pinheiros, Vila X)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                "No card, bairros para evitar aparecem em vermelho; bairros perto de casa destacam em azul quando o modo Voltar pra casa estiver ligado.",
+                color = RotaColors.TextSecondary,
+                fontSize = 11.5.sp
+            )
+        }
+
+        SectionCard("5. Metas (diária, semanal e mensal)") {
+            ToggleRow(
+                title = "Calcular metas pelo lucro líquido (desligado = bruto)",
+                checked = settings.goalMode != "gross",
+                onChange = { repo.updateSettings(settings.copy(goalMode = if (it) "net" else "gross"), pushToCloud = true) }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Diária (R$)", goalDaily, { goalDaily = it }, Modifier.weight(1f))
+                NumField("Semanal (R$)", goalWeekly, { goalWeekly = it }, Modifier.weight(1f))
+                NumField("Mensal (R$)", goalMonthly, { goalMonthly = it }, Modifier.weight(1f))
+            }
+        }
+
+        SectionCard("6. Manutenção por hodômetro") {
+            NumField("Hodômetro atual (opcional se abastecer)", odoFallback, { odoFallback = it }, Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Óleo (km)", oilInterval, { oilInterval = it }, Modifier.weight(1f))
+                NumField("Pneus (km)", tiresInterval, { tiresInterval = it }, Modifier.weight(1f))
+                NumField("Revisão (km)", serviceInterval, { serviceInterval = it }, Modifier.weight(1f))
+            }
+        }
+
+        SectionCard("7. Custos e metas do semáforo") {
             val autoFuelNote = buildString {
                 if (fuelSummary.averageKmPerL != null) {
                     append("Consumo km/L automático (${fuelSummary.validIntervals} tanque(s) cheio(s)). ")
                 } else {
-                    append("Consumo provisório até você registrar 2 tanques cheios na aba Combustível. ")
+                    append("Consumo provisório até você registrar 2 tanques cheios na aba Gasolina. ")
                 }
                 if (fuelSummary.latestPricePerLiter != null) {
                     append("Preço/L sempre vem do último abastecimento.")
@@ -352,6 +442,14 @@ fun SettingsTab(
 
             Button(
                 onClick = {
+                    val updatedMaint = settings.maintenanceItems.map { item ->
+                        when (item.id) {
+                            "oil" -> item.copy(intervalKm = parseNum(oilInterval).coerceAtLeast(1000.0))
+                            "tires" -> item.copy(intervalKm = parseNum(tiresInterval).coerceAtLeast(1000.0))
+                            "service" -> item.copy(intervalKm = parseNum(serviceInterval).coerceAtLeast(1000.0))
+                            else -> item
+                        }
+                    }
                     repo.updateSettings(
                         settings.copy(
                             consumptionKmPerL = fuelSummary.averageKmPerL ?: parseNum(consumption).coerceAtLeast(1.0),
@@ -364,22 +462,34 @@ fun SettingsTab(
                             yellowMinPerHour = parseNum(yellowH).coerceAtLeast(0.0),
                             passengerGreenMinRating = parseNum(passGreen).coerceIn(3.0, 5.0),
                             passengerYellowMinRating = parseNum(passYellow).coerceIn(3.0, 5.0),
-                            greenMinNetProfit = parseNum(greenNet).coerceAtLeast(0.0)
-                        )
+                            greenMinNetProfit = parseNum(greenNet).coerceAtLeast(0.0),
+                            avoidAreas = avoidAreas.trim(),
+                            homeAreas = homeAreas.trim(),
+                            dailyGoalAmount = parseNum(goalDaily).coerceAtLeast(0.0),
+                            weeklyGoalAmount = parseNum(goalWeekly).coerceAtLeast(0.0),
+                            monthlyGoalAmount = parseNum(goalMonthly).coerceAtLeast(0.0),
+                            currentOdometerFallbackKm = parseNum(odoFallback).coerceAtLeast(0.0),
+                            maintenanceItems = updatedMaint
+                        ),
+                        pushToCloud = true
                     )
-                    saveFeedback = "Configurações salvas."
+                    saveFeedback = if (session != null) {
+                        "Salvo localmente e enviado ao Rota web."
+                    } else {
+                        "Configurações salvas."
+                    }
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Salvar custos e metas")
+                Text("Salvar custos, metas e filtros")
             }
             if (saveFeedback.isNotBlank()) {
                 Text(saveFeedback, color = RotaColors.Green, fontSize = 12.sp)
             }
         }
 
-        // 5. Supabase Sync
-        SectionCard("5. Conta Rota (Supabase)") {
+        // 8. Supabase Sync
+        SectionCard("8. Conta Rota (Supabase)") {
             if (session != null) {
                 Text(
                     "Conectado: ${session!!.email}",
@@ -400,8 +510,14 @@ fun SettingsTab(
                         onClick = { scope.launch { repo.pullRotaSettings() } },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Puxar custos")
+                        Text("Puxar metas")
                     }
+                }
+                OutlinedButton(
+                    onClick = { scope.launch { repo.pushRotaSettings() } },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Enviar metas e custos para o Rota web")
                 }
                 TextButton(onClick = { repo.signOut() }) {
                     Text("Sair da conta", color = RotaColors.Red)
@@ -477,8 +593,8 @@ fun SettingsTab(
             }
         }
 
-        // 6. Diagnostic capture (in case Uber changes card text)
-        SectionCard("6. Diagnóstico de layout da Uber") {
+        // 9. Diagnostic capture (in case Uber changes card text)
+        SectionCard("9. Diagnóstico de layout da Uber") {
             ToggleRow(
                 title = "Salvar texto bruto localmente para diagnóstico",
                 checked = settings.diagnosticCaptureEnabled,

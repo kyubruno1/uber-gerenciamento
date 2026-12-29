@@ -1,7 +1,10 @@
 package com.rota.copiloto.data
 
 import android.content.Context
+import com.rota.copiloto.core.MaintenanceItem
 import com.rota.copiloto.core.PricingSettings
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class AuthSession(
     val accessToken: String,
@@ -39,6 +42,16 @@ class SettingsStore(context: Context) {
         passengerYellowMinRating = prefs.getFloat("pass_yellow_min", 4.70f).toDouble(),
         overlayEnabled = prefs.getBoolean("overlay_enabled", true),
         autoRecordEnabled = prefs.getBoolean("auto_record_enabled", true),
+        readingPaused = prefs.getBoolean("reading_paused", false),
+        goHomeMode = prefs.getBoolean("go_home_mode", false),
+        avoidAreas = prefs.getString("avoid_areas", "") ?: "",
+        homeAreas = prefs.getString("home_areas", "") ?: "",
+        goalMode = prefs.getString("goal_mode", "net") ?: "net",
+        dailyGoalAmount = prefs.getFloat("goal_daily", 250.0f).toDouble(),
+        weeklyGoalAmount = prefs.getFloat("goal_weekly", 1500.0f).toDouble(),
+        monthlyGoalAmount = prefs.getFloat("goal_monthly", 6000.0f).toDouble(),
+        currentOdometerFallbackKm = prefs.getFloat("odo_fallback_km", 0.0f).toDouble(),
+        maintenanceItems = loadMaintenanceItems(),
         diagnosticCaptureEnabled = prefs.getBoolean("diagnostic_capture", false)
     )
 
@@ -68,6 +81,16 @@ class SettingsStore(context: Context) {
             .putFloat("pass_yellow_min", s.passengerYellowMinRating.toFloat())
             .putBoolean("overlay_enabled", s.overlayEnabled)
             .putBoolean("auto_record_enabled", s.autoRecordEnabled)
+            .putBoolean("reading_paused", s.readingPaused)
+            .putBoolean("go_home_mode", s.goHomeMode)
+            .putString("avoid_areas", s.avoidAreas)
+            .putString("home_areas", s.homeAreas)
+            .putString("goal_mode", s.goalMode)
+            .putFloat("goal_daily", s.dailyGoalAmount.toFloat())
+            .putFloat("goal_weekly", s.weeklyGoalAmount.toFloat())
+            .putFloat("goal_monthly", s.monthlyGoalAmount.toFloat())
+            .putFloat("odo_fallback_km", s.currentOdometerFallbackKm.toFloat())
+            .putString("maintenance_items_json", encodeMaintenanceItems(s.maintenanceItems))
             .putBoolean("diagnostic_capture", s.diagnosticCaptureEnabled)
             .apply()
     }
@@ -109,5 +132,40 @@ class SettingsStore(context: Context) {
     fun getLastSyncMs(): Long = prefs.getLong("last_sync_ms", 0L)
     fun setLastSyncMs(ms: Long) {
         prefs.edit().putLong("last_sync_ms", ms).apply()
+    }
+
+    private fun loadMaintenanceItems(): List<MaintenanceItem> {
+        val raw = prefs.getString("maintenance_items_json", null)
+            ?: return PricingSettings.defaultMaintenanceItems()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<MaintenanceItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    MaintenanceItem(
+                        id = o.optString("id", "m-$i"),
+                        name = o.optString("name", "Manutenção"),
+                        intervalKm = o.optDouble("intervalKm", 10_000.0),
+                        lastOdoKm = o.optDouble("lastOdoKm", 0.0)
+                    )
+                )
+            }
+            if (list.isEmpty()) PricingSettings.defaultMaintenanceItems() else list
+        }.getOrDefault(PricingSettings.defaultMaintenanceItems())
+    }
+
+    private fun encodeMaintenanceItems(items: List<MaintenanceItem>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("intervalKm", item.intervalKm)
+                    .put("lastOdoKm", item.lastOdoKm)
+            )
+        }
+        return arr.toString()
     }
 }

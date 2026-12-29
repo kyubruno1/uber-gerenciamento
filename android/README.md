@@ -4,10 +4,11 @@ App Android nativo em Kotlin + Jetpack Compose que funciona como copiloto soment
 
 - Lê ofertas de corrida na tela (`AccessibilityService`, sem clicar nem aceitar/recusar automaticamente).
 - Calcula **lucro líquido**, **custo total**, **R$/km bruto**, **R$/km líquido**, **R$/hora líquido** e **nota do passageiro (`★`)** em tempo real.
-- Exibe card flutuante estilo **GigU** com pílulas coloridas independentes (`R$/KM`, `R$/HORA`, `NOTA`), faixa de líquido, atalhos de **mapa do embarque e desembarque** e aparência configurável (tempo de exibição, tamanho da fonte, opacidade, largura e modo compacto).
-- Envia **notificação estilo GigU** quando a oferta toca e quando a corrida é aceita, com botões diretos para abrir o **mapa do embarque** e do **desembarque**.
+- Exibe card flutuante compacto com pílulas coloridas independentes (`R$/KM`, `R$/HORA`, `NOTA`), faixa de líquido, avisos de região (**Evitar / Perto de casa**), atalhos de **mapa do embarque e desembarque** (inclusive no modo compacto) e aparência configurável (tempo de exibição, tamanho da fonte, opacidade e largura).
+- Envia **notificação rápida** quando a oferta toca e quando a corrida é aceita, com botões diretos para abrir o **mapa do embarque** e do **desembarque**.
+- Inclui **Pausar leitura**, **Modo voltar pra casa**, **metas diária/semanal/mensal (bruta ou líquida)**, **alertas de manutenção por hodômetro** e **mapa de horários mais lucrativos**.
 - Aba **Gasolina** (abastecimentos): calcula o **consumo real (km/L)** pelo método tanque cheio a tanque cheio e usa sempre o **último preço do litro** do seu abastecimento mais recente.
-- Sincroniza corridas (`public.auto_rides`) e abastecimentos (`public.fuel_logs`) no mesmo **Supabase** do Rota web, sem sobrescrever `driver_data`.
+- Sincroniza corridas (`public.auto_rides`), abastecimentos (`public.fuel_logs`) e metas/filtros bidirecionalmente com o **Supabase** do Rota web.
 - Inclui **Simulador + teste de texto da Uber** e **Modo diagnóstico** local para facilitar ajustes caso a Uber mude o layout do card.
 
 ## 1. Preparar o Supabase

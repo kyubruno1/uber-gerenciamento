@@ -242,4 +242,88 @@ class CoreEngineTest {
         assertEquals(12.50, applied.consumptionKmPerL, 0.01)
         assertEquals(6.49, applied.fuelPricePerL, 0.001)
     }
+
+    @Test
+    fun matchesAvoidAndGoHomeAreas() {
+        val cfg = defaultSettings.copy(
+            avoidAreas = "Bairro Perigoso, Cracolandia",
+            homeAreas = "Pinheiros, Vila Madalena",
+            goHomeMode = true
+        )
+        val avoidOffer = RideOffer(
+            grossFare = 45.0,
+            pickupKm = 1.0,
+            tripKm = 8.0,
+            pickupMinutes = 3.0,
+            tripMinutes = 15.0,
+            destinationAddress = "Rua X - Cracolândia"
+        )
+        val avoidEval = RideCalculator.evaluate(avoidOffer, cfg)
+        assertEquals(AreaMatchKind.AVOID, avoidEval.areaMatch.kind)
+        assertEquals(TrafficRating.RED, avoidEval.rating)
+
+        val homeOffer = RideOffer(
+            grossFare = 28.0,
+            pickupKm = 1.0,
+            tripKm = 8.0,
+            pickupMinutes = 3.0,
+            tripMinutes = 15.0,
+            destinationAddress = "Av. Faria Lima - Pinheiros"
+        )
+        val homeEval = RideCalculator.evaluate(homeOffer, cfg)
+        assertEquals(AreaMatchKind.HOME, homeEval.areaMatch.kind)
+    }
+
+    @Test
+    fun computesGoalsMaintenanceAndHourlyStats() {
+        val today = java.time.LocalDate.of(2026, 12, 29)
+        val rides = listOf(
+            RecordedRide(
+                rideDate = "2026-12-29",
+                acceptedAtMs = java.time.LocalDateTime.of(2026, 12, 29, 8, 15)
+                    .atZone(java.time.ZoneId.of("UTC")).toInstant().toEpochMilli(),
+                offeredFare = 120.0,
+                finalFare = 120.0,
+                totalKm = 30.0,
+                durationMinutes = 60.0,
+                netProfit = 90.0,
+                rating = TrafficRating.GREEN
+            ),
+            RecordedRide(
+                rideDate = "2026-12-28",
+                acceptedAtMs = java.time.LocalDateTime.of(2026, 12, 28, 18, 10)
+                    .atZone(java.time.ZoneId.of("UTC")).toInstant().toEpochMilli(),
+                offeredFare = 80.0,
+                finalFare = 80.0,
+                totalKm = 25.0,
+                durationMinutes = 60.0,
+                netProfit = 50.0,
+                rating = TrafficRating.YELLOW
+            )
+        )
+        val cfg = defaultSettings.copy(
+            goalMode = "net",
+            dailyGoalAmount = 200.0,
+            weeklyGoalAmount = 500.0,
+            monthlyGoalAmount = 2000.0
+        )
+        val goals = GoalProgressCalculator.calculate(rides, cfg, today)
+        assertEquals(90.0, goals.daily.current, 0.01)
+        assertEquals(140.0, goals.weekly.current, 0.01)
+        assertEquals(140.0, goals.monthly.current, 0.01)
+
+        val maint = MaintenanceCalculator.evaluate(
+            listOf(
+                MaintenanceItem(name = "Troca de óleo", intervalKm = 10_000.0, lastOdoKm = 40_000.0),
+                MaintenanceItem(name = "Rodízio", intervalKm = 10_000.0, lastOdoKm = 39_000.0)
+            ),
+            currentOdoKm = 49_500.0
+        )
+        assertTrue(maint[0].overdue) // 39k + 10k = 49k < 49.5k
+        assertTrue(maint[1].dueSoon) // 40k + 10k = 50k (500km left)
+
+        val buckets = HourlyStatsCalculator.calculate(rides, emptyList(), java.time.ZoneId.of("UTC"))
+        assertEquals(8, buckets.first().hour)
+        assertEquals(90.0, buckets.first().avgNetPerHour!!, 0.01)
+    }
 }

@@ -23,6 +23,24 @@ enum class RideStatus(val wireName: String, val label: String) {
     }
 }
 
+enum class AreaMatchKind {
+    NONE,
+    AVOID,
+    HOME
+}
+
+data class AreaMatch(
+    val kind: AreaMatchKind = AreaMatchKind.NONE,
+    val keyword: String = ""
+)
+
+data class MaintenanceItem(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val intervalKm: Double,
+    val lastOdoKm: Double = 0.0
+)
+
 data class PricingSettings(
     val vehicleName: String = "Meu carro",
     val fuelMethod: String = "estimate", // "estimate" | "real"
@@ -48,6 +66,16 @@ data class PricingSettings(
     val passengerYellowMinRating: Double = 4.70,
     val overlayEnabled: Boolean = true,
     val autoRecordEnabled: Boolean = true,
+    val readingPaused: Boolean = false,
+    val goHomeMode: Boolean = false,
+    val avoidAreas: String = "",
+    val homeAreas: String = "",
+    val goalMode: String = "net", // "net" | "gross"
+    val dailyGoalAmount: Double = 250.0,
+    val weeklyGoalAmount: Double = 1500.0,
+    val monthlyGoalAmount: Double = 6000.0,
+    val currentOdometerFallbackKm: Double = 0.0,
+    val maintenanceItems: List<MaintenanceItem> = defaultMaintenanceItems(),
     val diagnosticCaptureEnabled: Boolean = false
 ) {
     fun costPerKm(): Double {
@@ -58,6 +86,14 @@ data class PricingSettings(
         }
         return fuelPerKm + maintenancePerKm.coerceAtLeast(0.0) +
             tiresPerKm.coerceAtLeast(0.0) + extraCostPerKm.coerceAtLeast(0.0)
+    }
+
+    companion object {
+        fun defaultMaintenanceItems(): List<MaintenanceItem> = listOf(
+            MaintenanceItem(id = "oil", name = "Troca de óleo", intervalKm = 10_000.0, lastOdoKm = 0.0),
+            MaintenanceItem(id = "tires", name = "Rodízio de pneus", intervalKm = 10_000.0, lastOdoKm = 0.0),
+            MaintenanceItem(id = "service", name = "Revisão geral", intervalKm = 20_000.0, lastOdoKm = 0.0)
+        )
     }
 }
 
@@ -96,6 +132,7 @@ data class RideEvaluation(
     val kmRating: TrafficRating = rating,
     val hourRating: TrafficRating = rating,
     val passengerRatingStatus: TrafficRating? = null,
+    val areaMatch: AreaMatch = AreaMatch(),
     val reason: String
 )
 

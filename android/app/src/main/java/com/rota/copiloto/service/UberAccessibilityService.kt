@@ -42,6 +42,10 @@ class UberAccessibilityService : AccessibilityService() {
 
         val repo = (application as? RotaApp)?.repository ?: return
         val settings = repo.settings.value
+        if (settings.readingPaused) {
+            overlay.hide()
+            return
+        }
         val parsed = UberOfferParser.parse(lines, now)
 
         if (settings.diagnosticCaptureEnabled) {

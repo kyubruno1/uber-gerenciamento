@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rota.copiloto.core.FuelLog
+import com.rota.copiloto.core.MaintenanceCalculator
 import com.rota.copiloto.core.RideCalculator
 import com.rota.copiloto.data.RideRepository
 import java.time.LocalDate
@@ -47,6 +48,8 @@ fun FuelTab(repo: RideRepository) {
     val summary by repo.fuelSummary.collectAsState()
     val settings by repo.settings.collectAsState()
     val activeLogs = logs.filter { !it.deleted }
+    val currentOdo = MaintenanceCalculator.currentOdometer(logs, settings.currentOdometerFallbackKm)
+    val maintenanceStatuses = MaintenanceCalculator.evaluate(settings.maintenanceItems, currentOdo)
 
     var showDialog by remember { mutableStateOf(false) }
 
@@ -158,6 +161,53 @@ fun FuelTab(repo: RideRepository) {
                         FuelMiniStat("Total gasto", brl(summary.totalSpent))
                         FuelMiniStat("Litros", "%.1f L".format(ptBr, summary.totalLiters))
                         FuelMiniStat("Km medidos", "%.0f km".format(ptBr, summary.totalTrackedKm))
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = RotaColors.Surface),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Manutenção por hodômetro" + if (currentOdo > 0.0) " (atual: %.0f km)".format(ptBr, currentOdo) else "",
+                        color = RotaColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                    maintenanceStatuses.forEach { st ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(st.item.name, color = RotaColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    when {
+                                        currentOdo <= 0.0 -> "A cada %.0f km (informe hodômetro no abastecimento)".format(ptBr, st.item.intervalKm)
+                                        st.overdue -> "Vencida há %.0f km (alvo %.0f km)".format(ptBr, -st.remainingKm, st.nextDueKm)
+                                        st.dueSoon -> "Faltam %.0f km (próxima em %.0f km)".format(ptBr, st.remainingKm, st.nextDueKm)
+                                        else -> "Faltam %.0f km (próxima em %.0f km)".format(ptBr, st.remainingKm, st.nextDueKm)
+                                    },
+                                    color = when {
+                                        st.overdue -> RotaColors.Red
+                                        st.dueSoon -> RotaColors.Yellow
+                                        else -> RotaColors.TextSecondary
+                                    },
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            if (currentOdo > 0.0) {
+                                TextButton(onClick = { repo.markMaintenanceDone(st.item.id, currentOdo) }) {
+                                    Text("Feito agora", fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
