@@ -1,6 +1,7 @@
 package com.rota.copiloto.ui
 
 import android.content.Context
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +63,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.rota.copiloto.core.FuelLog
+import com.rota.copiloto.core.GoalProgress
+import com.rota.copiloto.core.GoalProgressCalculator
+import com.rota.copiloto.core.HourBucket
+import com.rota.copiloto.core.HourlyStatsCalculator
+import com.rota.copiloto.core.MaintenanceCalculator
+import com.rota.copiloto.core.MaintenanceStatus
 import com.rota.copiloto.core.OfferLogEntry
 import com.rota.copiloto.core.PricingSettings
 import com.rota.copiloto.core.RecordedRide
@@ -104,6 +113,11 @@ fun isAccessibilityEnabledInSystem(context: Context): Boolean {
     return enabled.contains(context.packageName)
 }
 
+fun isBatteryOptimizationIgnored(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
 @Composable
 fun RotaCopilotoRoot(
     repo: RideRepository,
@@ -116,9 +130,11 @@ fun RotaCopilotoRoot(
     var editingRide by remember { mutableStateOf<RecordedRide?>(null) }
     var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var a11yAllowed by remember { mutableStateOf(isAccessibilityEnabledInSystem(context)) }
+    var batteryOk by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
 
     val settings by repo.settings.collectAsState()
     val rides by repo.rides.collectAsState()
+    val fuelLogs by repo.fuelLogs.collectAsState()
     val offerLogs by repo.offerLogs.collectAsState()
     val session by repo.session.collectAsState()
     val syncMessage by repo.syncMessage.collectAsState()
@@ -129,6 +145,7 @@ fun RotaCopilotoRoot(
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayAllowed = Settings.canDrawOverlays(context)
                 a11yAllowed = isAccessibilityEnabledInSystem(context)
+                batteryOk = isBatteryOptimizationIgnored(context)
                 repo.refreshLocal()
             }
         }
@@ -190,11 +207,16 @@ fun RotaCopilotoRoot(
             when (selectedTab) {
                 0 -> TodayTab(
                     rides = rides,
+                    fuelLogs = fuelLogs,
                     settings = settings,
                     overlayAllowed = overlayAllowed,
                     a11yAllowed = a11yAllowed || a11yConnected,
+                    batteryOk = batteryOk,
                     cloudEmail = session?.email,
                     syncMessage = syncMessage,
+                    onTogglePause = { repo.toggleReadingPaused() },
+                    onToggleGoHome = { repo.toggleGoHomeMode() },
+                    onMarkMaintenanceDone = { id, odo -> repo.markMaintenanceDone(id, odo) },
                     onOpenSettings = { selectedTab = 4 },
                     onConfirmRide = { repo.confirmRide(it.id) },
                     onEditRide = { editingRide = it },
@@ -264,7 +286,8 @@ fun RotaCopilotoRoot(
                 4 -> SettingsTab(
                     repo = repo,
                     overlayAllowed = overlayAllowed,
-                    a11yAllowed = a11yAllowed || a11yConnected
+                    a11yAllowed = a11yAllowed || a11yConnected,
+                    batteryOk = batteryOk
                 )
             }
         }
@@ -303,11 +326,16 @@ fun RotaCopilotoRoot(
 @Composable
 private fun TodayTab(
     rides: List<RecordedRide>,
+    fuelLogs: List<FuelLog>,
     settings: PricingSettings,
     overlayAllowed: Boolean,
     a11yAllowed: Boolean,
+    batteryOk: Boolean,
     cloudEmail: String?,
     syncMessage: String,
+    onTogglePause: () -> Unit,
+    onToggleGoHome: () -> Unit,
+    onMarkMaintenanceDone: (String, Double) -> Unit,
     onOpenSettings: () -> Unit,
     onConfirmRide: (RecordedRide) -> Unit,
     onEditRide: (RecordedRide) -> Unit,
@@ -322,6 +350,10 @@ private fun TodayTab(
     val km = todayRides.sumOf { it.totalKm }
     val hours = todayRides.sumOf { it.durationMinutes } / 60.0
     val pendingCount = todayRides.count { it.status == RideStatus.ACCEPTED || it.status == RideStatus.COMPLETED }
+    val goals = GoalProgressCalculator.calculate(rides, settings)
+    val currentOdo = MaintenanceCalculator.currentOdometer(fuelLogs, settings.currentOdometerFallbackKm)
+    val maintAlerts = MaintenanceCalculator.evaluate(settings.maintenanceItems, currentOdo)
+        .filter { it.overdue || it.dueSoon }
 
     LazyColumn(
         modifier = Modifier
@@ -363,13 +395,46 @@ private fun TodayTab(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StatusPill("Leitura", a11yAllowed, Modifier.weight(1f), onOpenSettings)
+                Button(
+                    onClick = onTogglePause,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (settings.readingPaused) RotaColors.Yellow else RotaColors.SurfaceAlt
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (settings.readingPaused) "▶ Retomar leitura" else "⏸ Pausar leitura",
+                        fontSize = 12.5.sp
+                    )
+                }
+                Button(
+                    onClick = onToggleGoHome,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (settings.goHomeMode) Color(0xFF0369A1) else RotaColors.SurfaceAlt
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (settings.goHomeMode) "🏠 Indo p/ casa: ON" else "🏠 Voltar p/ casa",
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StatusPill("Leitura", a11yAllowed && !settings.readingPaused, Modifier.weight(1f), onOpenSettings)
                 StatusPill("Card", overlayAllowed, Modifier.weight(1f), onOpenSettings)
+                StatusPill("Bateria", batteryOk, Modifier.weight(1f), onOpenSettings)
                 StatusPill("Nuvem", cloudEmail != null, Modifier.weight(1f), onOpenSettings)
             }
         }
 
-        if (!a11yAllowed || !overlayAllowed) {
+        if (!a11yAllowed || !overlayAllowed || !batteryOk) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = RotaColors.YellowSoft),
@@ -378,14 +443,17 @@ private fun TodayTab(
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Text(
-                            "Ative as permissões para ler a Uber automaticamente",
+                            if (!a11yAllowed || !overlayAllowed)
+                                "Ative as permissões para ler a Uber automaticamente"
+                            else
+                                "Libere a bateria (Sem restrições) para o Android não fechar o app",
                             color = RotaColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Abra Ajustes → Permissões para liberar Acessibilidade e Sobreposição de tela.",
+                            "Abra Ajustes → Permissões para conferir Acessibilidade, Sobreposição e Economia de bateria.",
                             color = RotaColors.TextSecondary,
                             fontSize = 12.sp
                         )
@@ -393,6 +461,73 @@ private fun TodayTab(
                         TextButton(onClick = onOpenSettings) {
                             Text("Ir para Ajustes", color = RotaColors.Yellow)
                         }
+                    }
+                }
+            }
+        }
+
+        if (maintAlerts.isNotEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (maintAlerts.any { it.overdue }) RotaColors.RedSoft else RotaColors.YellowSoft
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (maintAlerts.any { it.overdue }) RotaColors.Red else RotaColors.Yellow
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Manutenção do veículo",
+                            color = RotaColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        maintAlerts.forEach { alert ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (alert.overdue)
+                                        "${alert.item.name}: vencida há %.0f km".format(ptBr, -alert.remainingKm)
+                                    else
+                                        "${alert.item.name}: faltam %.0f km".format(ptBr, alert.remainingKm),
+                                    color = RotaColors.TextPrimary,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { onMarkMaintenanceDone(alert.item.id, currentOdo) }) {
+                                    Text("Feito", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (goals.daily.target > 0.0 || goals.weekly.target > 0.0 || goals.monthly.target > 0.0) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = RotaColors.Surface),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Metas (${if (goals.isGross) "ganhos brutos" else "lucro líquido"})",
+                            color = RotaColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        if (goals.daily.target > 0.0) GoalProgressBar(goals.daily)
+                        if (goals.weekly.target > 0.0) GoalProgressBar(goals.weekly)
+                        if (goals.monthly.target > 0.0) GoalProgressBar(goals.monthly)
                     }
                 }
             }
@@ -513,13 +648,14 @@ private fun HistoryTab(
     onEditRide: (RecordedRide) -> Unit,
     onDiscardRide: (RecordedRide) -> Unit
 ) {
-    var mode by remember { mutableIntStateOf(0) } // 0 = aceitas, 1 = pendentes, 2 = recusadas
+    var mode by remember { mutableIntStateOf(0) } // 0 = aceitas, 1 = pendentes, 2 = recusadas, 3 = horários
     val filteredRides = when (mode) {
         0 -> rides.filter { it.status != RideStatus.DISCARDED }
         1 -> rides.filter { it.status == RideStatus.ACCEPTED || it.status == RideStatus.COMPLETED }
         else -> emptyList()
     }
     val refused = offerLogs.filter { !it.accepted }
+    val hourlyBuckets = remember(rides, offerLogs) { HourlyStatsCalculator.calculate(rides, offerLogs) }
 
     LazyColumn(
         modifier = Modifier
@@ -537,14 +673,29 @@ private fun HistoryTab(
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Aceitas") })
-                FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("Pendentes") })
-                FilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text("Recusadas") })
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Aceitas", fontSize = 12.sp) })
+                FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("Pend.", fontSize = 12.sp) })
+                FilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text("Recus.", fontSize = 12.sp) })
+                FilterChip(selected = mode == 3, onClick = { mode = 3 }, label = { Text("Horários", fontSize = 12.sp) })
             }
         }
 
-        if (mode == 2) {
+        if (mode == 3) {
+            if (hourlyBuckets.isEmpty()) {
+                item {
+                    Text(
+                        "Ainda não há corridas ou ofertas suficientes para montar o mapa de horários.",
+                        color = RotaColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                items(hourlyBuckets, key = { it.hour }) { bucket ->
+                    HourBucketCard(bucket)
+                }
+            }
+        } else if (mode == 2) {
             if (refused.isEmpty()) {
                 item {
                     Text(
@@ -745,6 +896,89 @@ private fun SimulatorTab(
 
         if (feedback.isNotBlank()) {
             Text(feedback, color = RotaColors.Green, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun GoalProgressBar(goal: GoalProgress) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "${goal.label} (${goal.percent}%)",
+                color = RotaColors.TextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                if (goal.reached) "Meta batida! ${brl(goal.current)}"
+                else "${brl(goal.current)} / ${brl(goal.target)} (faltam ${brl(goal.remaining)})",
+                color = if (goal.reached) RotaColors.Green else RotaColors.TextSecondary,
+                fontSize = 11.5.sp
+            )
+        }
+        LinearProgressIndicator(
+            progress = { goal.fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp),
+            color = if (goal.reached) RotaColors.Green else Color(0xFF38BDF8),
+            trackColor = RotaColors.SurfaceAlt
+        )
+    }
+}
+
+@Composable
+private fun HourBucketCard(bucket: HourBucket) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = RotaColors.Surface),
+        border = BorderStroke(
+            1.dp,
+            when {
+                bucket.greenPercent >= 60 -> RotaColors.Green.copy(alpha = 0.7f)
+                bucket.greenPercent >= 30 -> RotaColors.Yellow.copy(alpha = 0.6f)
+                else -> RotaColors.Border
+            }
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    "%02d:00 – %02d:59".format(bucket.hour, bucket.hour),
+                    color = RotaColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    "${bucket.offersCount} oferta(s) · ${bucket.acceptedCount} aceita(s) · ${bucket.greenPercent}% verdes",
+                    color = RotaColors.TextSecondary,
+                    fontSize = 11.5.sp
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    bucket.avgNetPerHour?.let { "${brl(it)}/h líq." } ?: "—/h",
+                    color = Color(0xFF86EFAC),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp
+                )
+                Text(
+                    bucket.avgGrossPerKm?.let { "${brl(it)}/km bruto" } ?: "—/km",
+                    color = RotaColors.TextSecondary,
+                    fontSize = 11.5.sp
+                )
+            }
         }
     }
 }

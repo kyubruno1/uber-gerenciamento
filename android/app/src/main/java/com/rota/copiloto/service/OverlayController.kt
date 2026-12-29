@@ -16,6 +16,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.rota.copiloto.core.AreaMatchKind
 import com.rota.copiloto.core.PricingSettings
 import com.rota.copiloto.core.RideEvaluation
 import com.rota.copiloto.core.RideOffer
@@ -24,10 +25,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Card flutuante compacto estilo GigU:
+ * Card flutuante compacto do Rota Copiloto:
  * - Pílulas coloridas independentes para R$/km, R$/hora e ★ Nota do passageiro
  * - Lucro líquido em destaque com custo descontado
- * - Botões rápidos para abrir mapa do embarque e do desembarque
+ * - Avisos de região (Evitar / Perto de casa)
+ * - Botões rápidos para abrir mapa do embarque e do desembarque (inclusive no modo compacto)
  * - Totalmente configurável: tempo de exibição, fonte, opacidade, largura e modo compacto
  */
 class OverlayController(private val context: Context) {
@@ -45,7 +47,11 @@ class OverlayController(private val context: Context) {
 
             val fs = settings.overlayFontScale.coerceIn(0.8f, 1.4f)
             val alphaInt = (settings.overlayOpacity.coerceIn(0.4f, 1.0f) * 255f).roundToInt()
-            val borderColor = ratingSolid(eval.rating)
+            val borderColor = when (eval.areaMatch.kind) {
+                AreaMatchKind.AVOID -> Color.parseColor("#DC2626")
+                AreaMatchKind.HOME -> Color.parseColor("#0EA5E9")
+                AreaMatchKind.NONE -> ratingSolid(eval.rating)
+            }
             val bgColor = Color.argb(alphaInt, 11, 18, 22)
 
             val root = LinearLayout(context).apply {
@@ -93,7 +99,32 @@ class OverlayController(private val context: Context) {
             header.addView(closeBtn)
             root.addView(header)
 
-            // 2. Grade de pílulas estilo GigU: R$/km | R$/hora | ★ Nota
+            if (eval.areaMatch.kind != AreaMatchKind.NONE) {
+                val isAvoid = eval.areaMatch.kind == AreaMatchKind.AVOID
+                val areaBanner = TextView(context).apply {
+                    text = if (isAvoid) {
+                        "⚠ EVITAR: ${eval.areaMatch.keyword.uppercase(ptBr)}"
+                    } else {
+                        "🏠 PERTO DE CASA: ${eval.areaMatch.keyword.uppercase(ptBr)}"
+                    }
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f * fs)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    background = rounded(
+                        Color.parseColor(if (isAvoid) "#991B1B" else "#0369A1"),
+                        dp(7)
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                }
+                root.addView(areaBanner)
+            }
+
+            // 2. Grade de pílulas coloridas: R$/km | R$/hora | ★ Nota
             val pillRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, 0)
@@ -212,11 +243,12 @@ class OverlayController(private val context: Context) {
             ) {
                 val mapRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, dp(7), 0, 0)
+                    setPadding(0, dp(if (settings.overlayCompactMode) 5 else 7), 0, 0)
                 }
+                val vPad = if (settings.overlayCompactMode) 5 else 7
                 if (offer.pickupAddress.isNotBlank()) {
                     mapRow.addView(
-                        actionButton("📍 Embarque", fs) {
+                        actionButton("📍 Embarque", fs, vPad) {
                             MapIntents.openAddress(context, offer.pickupAddress)
                             hide()
                         },
@@ -227,7 +259,7 @@ class OverlayController(private val context: Context) {
                 }
                 if (offer.destinationAddress.isNotBlank()) {
                     mapRow.addView(
-                        actionButton("🏁 Desembarque", fs) {
+                        actionButton("🏁 Desembarque", fs, vPad) {
                             MapIntents.openAddress(context, offer.destinationAddress)
                             hide()
                         },
@@ -340,14 +372,14 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    private fun actionButton(label: String, fontScale: Float, onClick: () -> Unit): TextView =
+    private fun actionButton(label: String, fontScale: Float, verticalPadDp: Int = 7, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * fontScale)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.0f * fontScale)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(7), dp(8), dp(7))
+            setPadding(dp(8), dp(verticalPadDp), dp(8), dp(verticalPadDp))
             background = rounded(Color.parseColor("#1E293B"), dp(9), strokeColor = Color.parseColor("#475569"), strokeWidth = dp(1))
             setOnClickListener { onClick() }
         }

@@ -2,6 +2,7 @@ package com.rota.copiloto.data
 
 import com.rota.copiloto.BuildConfig
 import com.rota.copiloto.core.FuelLog
+import com.rota.copiloto.core.MaintenanceItem
 import com.rota.copiloto.core.PricingSettings
 import com.rota.copiloto.core.RecordedRide
 import java.time.Instant
@@ -298,11 +299,123 @@ class SupabaseClient(
                         yellowMinPerHour = copilot?.optDouble("yellowMinPerHour", current.yellowMinPerHour)
                             ?.takeIf { it.isFinite() && it >= 0.0 } ?: current.yellowMinPerHour,
                         greenMinNetProfit = copilot?.optDouble("greenMinNetProfit", current.greenMinNetProfit)
-                            ?.takeIf { it.isFinite() && it >= 0.0 } ?: current.greenMinNetProfit
+                            ?.takeIf { it.isFinite() && it >= 0.0 } ?: current.greenMinNetProfit,
+                        avoidAreas = copilot?.optString("avoidAreas", current.avoidAreas) ?: current.avoidAreas,
+                        homeAreas = copilot?.optString("homeAreas", current.homeAreas) ?: current.homeAreas,
+                        goalMode = copilot?.optString("goalMode", current.goalMode) ?: current.goalMode,
+                        dailyGoalAmount = copilot?.optDouble("dailyGoalAmount", current.dailyGoalAmount)
+                            ?.takeIf { it.isFinite() && it >= 0.0 } ?: current.dailyGoalAmount,
+                        weeklyGoalAmount = copilot?.optDouble("weeklyGoalAmount", current.weeklyGoalAmount)
+                            ?.takeIf { it.isFinite() && it >= 0.0 } ?: current.weeklyGoalAmount,
+                        monthlyGoalAmount = copilot?.optDouble("monthlyGoalAmount", current.monthlyGoalAmount)
+                            ?.takeIf { it.isFinite() && it >= 0.0 } ?: current.monthlyGoalAmount,
+                        maintenanceItems = copilot?.optJSONArray("maintenanceItems")?.let { arr ->
+                            val items = mutableListOf<MaintenanceItem>()
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                items.add(
+                                    MaintenanceItem(
+                                        id = o.optString("id", "m-$i"),
+                                        name = o.optString("name", "Manutenção"),
+                                        intervalKm = o.optDouble("intervalKm", 10_000.0),
+                                        lastOdoKm = o.optDouble("lastOdoKm", 0.0)
+                                    )
+                                )
+                            }
+                            if (items.isNotEmpty()) items else current.maintenanceItems
+                        } ?: current.maintenanceItems
                     )
                 )
             }
         }.getOrElse { ApiResult.Err("Falha ao buscar configurações: ${it.localizedMessage}") }
+    }
+
+    /**
+     * Sincronização bidirecional segura: lê driver_data.data, preserva shifts/expenses/imports/fixed
+     * e mescla apenas os campos de settings e settings.copilot.
+     */
+    suspend fun pushRotaSettings(
+        session: AuthSession,
+        settings: PricingSettings
+    ): ApiResult<Unit> = withContext(Dispatchers.IO) {
+        val getReq = Request.Builder()
+            .url("$baseUrl/rest/v1/driver_data?select=data&user_id=eq.${session.userId}")
+            .addHeader("apikey", publishableKey)
+            .addHeader("Authorization", "Bearer ${session.accessToken}")
+            .get()
+            .build()
+
+        runCatching {
+            val rootData = http.newCall(getReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext ApiResult.Err(parseFriendlyError(body, resp.code), extractErrorCode(body))
+                }
+                val arr = JSONArray(body)
+                if (arr.length() > 0) arr.getJSONObject(0).optJSONObject("data") ?: JSONObject()
+                else JSONObject()
+            }
+
+            val settingsObj = rootData.optJSONObject("settings") ?: JSONObject()
+            val copilotObj = settingsObj.optJSONObject("copilot") ?: JSONObject()
+            val maintArr = JSONArray()
+            settings.maintenanceItems.forEach { item ->
+                maintArr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("name", item.name)
+                        .put("intervalKm", item.intervalKm)
+                        .put("lastOdoKm", item.lastOdoKm)
+                )
+            }
+
+            copilotObj
+                .put("greenMinPerKm", settings.greenMinPerKm)
+                .put("yellowMinPerKm", settings.yellowMinPerKm)
+                .put("greenMinPerHour", settings.greenMinPerHour)
+                .put("yellowMinPerHour", settings.yellowMinPerHour)
+                .put("greenMinNetProfit", settings.greenMinNetProfit)
+                .put("passengerGreenMinRating", settings.passengerGreenMinRating)
+                .put("passengerYellowMinRating", settings.passengerYellowMinRating)
+                .put("avoidAreas", settings.avoidAreas)
+                .put("homeAreas", settings.homeAreas)
+                .put("goalMode", settings.goalMode)
+                .put("dailyGoalAmount", settings.dailyGoalAmount)
+                .put("weeklyGoalAmount", settings.weeklyGoalAmount)
+                .put("monthlyGoalAmount", settings.monthlyGoalAmount)
+                .put("maintenanceItems", maintArr)
+
+            settingsObj
+                .put("name", settings.vehicleName)
+                .put("fuelMethod", settings.fuelMethod)
+                .put("consumption", settings.consumptionKmPerL)
+                .put("fuelPrice", settings.fuelPricePerL)
+                .put("maintenanceRate", settings.maintenancePerKm)
+                .put("tiresRate", settings.tiresPerKm)
+                .put("copilot", copilotObj)
+
+            rootData.put("settings", settingsObj)
+
+            val payload = JSONObject()
+                .put("user_id", session.userId)
+                .put("data", rootData)
+                .put("updated_at", Instant.now().toString())
+
+            val upsertReq = Request.Builder()
+                .url("$baseUrl/rest/v1/driver_data?on_conflict=user_id")
+                .addHeader("apikey", publishableKey)
+                .addHeader("Authorization", "Bearer ${session.accessToken}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+
+            http.newCall(upsertReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) ApiResult.Ok(Unit)
+                else ApiResult.Err(parseFriendlyError(body, resp.code), extractErrorCode(body))
+            }
+        }.getOrElse { ApiResult.Err("Falha ao enviar metas ao Rota: ${it.localizedMessage}") }
     }
 
     private fun executeAuthRequest(req: Request): ApiResult<AuthSession> {
