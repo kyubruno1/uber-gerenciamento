@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.LocalGasStation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,7 +70,9 @@ import com.rota.copiloto.core.RideStatus
 import com.rota.copiloto.core.TrafficRating
 import com.rota.copiloto.core.UberOfferParser
 import com.rota.copiloto.data.RideRepository
+import com.rota.copiloto.service.MapIntents
 import com.rota.copiloto.service.OverlayController
+import com.rota.copiloto.service.RideNotificationManager
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -160,12 +163,18 @@ fun RotaCopilotoRoot(
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Outlined.Calculate, contentDescription = null) },
-                    label = { Text("Simulador") }
+                    icon = { Icon(Icons.Outlined.LocalGasStation, contentDescription = null) },
+                    label = { Text("Gasolina") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Outlined.Calculate, contentDescription = null) },
+                    label = { Text("Simular") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     label = { Text("Ajustes") }
                 )
@@ -186,7 +195,7 @@ fun RotaCopilotoRoot(
                     a11yAllowed = a11yAllowed || a11yConnected,
                     cloudEmail = session?.email,
                     syncMessage = syncMessage,
-                    onOpenSettings = { selectedTab = 3 },
+                    onOpenSettings = { selectedTab = 4 },
                     onConfirmRide = { repo.confirmRide(it.id) },
                     onEditRide = { editingRide = it },
                     onDiscardRide = { repo.discardRide(it.id) },
@@ -197,10 +206,16 @@ fun RotaCopilotoRoot(
                             tripKm = 8.6,
                             pickupMinutes = 4.0,
                             tripMinutes = 19.0,
-                            category = "UberX"
+                            category = "UberX",
+                            passengerRating = 4.87,
+                            pickupAddress = "Av. Paulista, 1000 - São Paulo",
+                            destinationAddress = "Parque Ibirapuera - São Paulo"
                         )
                         val eval = RideCalculator.evaluate(sample, settings)
-                        OverlayController(context).show(sample, eval, 8)
+                        OverlayController(context).show(sample, eval, settings)
+                        if (settings.offerNotificationsEnabled) {
+                            RideNotificationManager.showOfferNotification(context, sample, eval)
+                        }
                     }
                 )
 
@@ -212,10 +227,15 @@ fun RotaCopilotoRoot(
                     onDiscardRide = { repo.discardRide(it.id) }
                 )
 
-                2 -> SimulatorTab(
+                2 -> FuelTab(repo = repo)
+
+                3 -> SimulatorTab(
                     settings = settings,
                     onShowOverlay = { offer, eval ->
-                        OverlayController(context).show(offer, eval, settings.overlayDurationSeconds)
+                        OverlayController(context).show(offer, eval, settings)
+                        if (settings.offerNotificationsEnabled) {
+                            RideNotificationManager.showOfferNotification(context, offer, eval)
+                        }
                     },
                     onSaveManualRide = { offer, eval ->
                         val ride = RecordedRide(
@@ -223,7 +243,9 @@ fun RotaCopilotoRoot(
                             status = RideStatus.CONFIRMED,
                             rideDate = LocalDate.now().toString(),
                             category = offer.category,
+                            pickupAddress = offer.pickupAddress,
                             destinationAddress = offer.destinationAddress,
+                            passengerRating = offer.passengerRating,
                             offeredFare = offer.grossFare,
                             finalFare = offer.grossFare,
                             pickupKm = offer.pickupKm,
@@ -239,7 +261,7 @@ fun RotaCopilotoRoot(
                     }
                 )
 
-                3 -> SettingsTab(
+                4 -> SettingsTab(
                     repo = repo,
                     overlayAllowed = overlayAllowed,
                     a11yAllowed = a11yAllowed || a11yConnected
@@ -571,6 +593,9 @@ private fun SimulatorTab(
     var tripKm by remember { mutableStateOf("8,5") }
     var durationMin by remember { mutableStateOf("22") }
     var category by remember { mutableStateOf("UberX") }
+    var passengerRating by remember { mutableStateOf("4,87") }
+    var pickupAddr by remember { mutableStateOf("") }
+    var destAddr by remember { mutableStateOf("") }
     var rawText by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf("") }
 
@@ -580,7 +605,10 @@ private fun SimulatorTab(
         tripKm = parseNum(tripKm),
         pickupMinutes = 0.0,
         tripMinutes = parseNum(durationMin),
-        category = category
+        category = category,
+        pickupAddress = pickupAddr,
+        destinationAddress = destAddr,
+        passengerRating = parseNum(passengerRating).takeIf { it in 3.0..5.0 }
     )
     val eval = RideCalculator.evaluate(offer, settings)
 
@@ -643,6 +671,21 @@ private fun SimulatorTab(
             NumField("Viagem (km)", tripKm, { tripKm = it }, Modifier.weight(1f))
         }
         NumField("Tempo total (min)", durationMin, { durationMin = it }, Modifier.fillMaxWidth())
+        NumField("Nota do passageiro (ex: 4,87)", passengerRating, { passengerRating = it }, Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = pickupAddr,
+            onValueChange = { pickupAddr = it },
+            label = { Text("Endereço embarque (opcional, para mapa)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = destAddr,
+            onValueChange = { destAddr = it },
+            label = { Text("Endereço desembarque (opcional, para mapa)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
@@ -687,6 +730,9 @@ private fun SimulatorTab(
                     tripKm = "%.2f".format(ptBr, o.tripKm)
                     durationMin = "%.0f".format(ptBr, o.totalMinutes)
                     category = o.category
+                    o.passengerRating?.let { passengerRating = "%.2f".format(ptBr, it) }
+                    if (o.pickupAddress.isNotBlank()) pickupAddr = o.pickupAddress
+                    if (o.destinationAddress.isNotBlank()) destAddr = o.destinationAddress
                     feedback = "Oferta detectada (${o.category})! Confira os valores acima."
                 } else {
                     feedback = "Tela detectada como: ${parsed.kind.name}. Não foi encontrada oferta completa."
@@ -764,6 +810,7 @@ private fun RideCard(
     onEdit: () -> Unit,
     onDiscard: () -> Unit
 ) {
+    val context = LocalContext.current
     val time = Instant.ofEpochMilli(ride.acceptedAtMs)
         .atZone(ZoneId.systemDefault())
         .toLocalTime()
@@ -796,7 +843,7 @@ private fun RideCard(
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "${ride.category} · $time",
+                        "${ride.category} · $time" + (ride.passengerRating?.let { " · ★ %.2f".format(ptBr, it) } ?: ""),
                         color = RotaColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
@@ -839,6 +886,27 @@ private fun RideCard(
                 )
             }
             Spacer(Modifier.height(6.dp))
+            if (ride.pickupAddress.isNotBlank() || ride.destinationAddress.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (ride.pickupAddress.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { MapIntents.openAddress(context, ride.pickupAddress) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Embarque", fontSize = 12.sp)
+                        }
+                    }
+                    if (ride.destinationAddress.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { MapIntents.openAddress(context, ride.destinationAddress) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Desembarque", fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (ride.status != RideStatus.CONFIRMED) {
                     TextButton(onClick = onConfirm) { Text("Confirmar") }
@@ -872,7 +940,8 @@ private fun OfferLogCard(entry: OfferLogEntry) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${entry.category} · $time · ${entry.rating.label}",
+                    "${entry.category} · $time · ${entry.rating.label}" +
+                        (entry.passengerRating?.let { " · ★ %.2f".format(ptBr, it) } ?: ""),
                     color = ratingColor(entry.rating),
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp

@@ -58,7 +58,10 @@ class UberAccessibilityService : AccessibilityService() {
             when (ev) {
                 is TrackerEvent.OfferShown -> {
                     if (settings.overlayEnabled) {
-                        overlay.show(ev.offer, ev.evaluation, settings.overlayDurationSeconds)
+                        overlay.show(ev.offer, ev.evaluation, settings)
+                    }
+                    if (settings.offerNotificationsEnabled) {
+                        RideNotificationManager.showOfferNotification(this, ev.offer, ev.evaluation)
                     }
                 }
 

@@ -92,6 +92,7 @@ class RideLifecycleTracker(
                         category = current.offer.category,
                         pickupAddress = current.offer.pickupAddress,
                         destinationAddress = current.offer.destinationAddress,
+                        passengerRating = current.offer.passengerRating,
                         offeredFare = current.offer.grossFare,
                         finalFare = current.offer.grossFare,
                         pickupKm = current.offer.pickupKm,
