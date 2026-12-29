@@ -120,7 +120,7 @@ class UberAccessibilityService : AccessibilityService() {
             }
         }
         if (roots.isEmpty()) {
-            rootInActiveWindow?.let { roots.add(it) }
+            rootInActiveWindow?.takeIf { it.packageName?.toString() == UBER_DRIVER_PACKAGE }?.let { roots.add(it) }
         }
         for (r in roots) {
             collectTexts(r, out, depth = 0)
