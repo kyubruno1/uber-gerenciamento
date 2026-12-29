@@ -377,4 +377,69 @@ class CoreEngineTest {
         val secondShow = tracker.onScreenParsed(offer, defaultSettings, nowMs = 5_000L)
         assertTrue(secondShow.any { it is TrackerEvent.OfferShown })
     }
+
+    @Test
+    fun parsesRealUberDriverPortugueseCaptures() {
+        // Log real 1: "Tenho interesse" + NBSP + "Est. de R$1,10/km" + "km75" no endereço
+        val offer1 = UberOfferParser.parse(
+            listOf(
+                "UberX",
+                "R\$\u00A06,81",
+                "Est. de R\$1,10/km",
+                "4,90 (1782)",
+                "Verificado",
+                "+10% de ganhos Uber Pro",
+                "5 min (1.7\u00A0km)",
+                "Avenida Getúlio Vargas, Aparecida, Aparecida",
+                "5 minutos (4.5\u00A0km)",
+                "Saída Rodovia Pres. Dutra, km75, Itaguaçu, Aparecida",
+                "Tenho interesse"
+            ),
+            nowMs = 1_000L
+        )
+        assertEquals(ScreenKind.OFFER, offer1.kind)
+        val o1 = offer1.offer!!
+        assertEquals(6.81, o1.grossFare, 0.01)
+        assertEquals(4.90, o1.passengerRating!!, 0.01)
+        assertEquals(1.7, o1.pickupKm, 0.01)
+        assertEquals(4.5, o1.tripKm, 0.01)
+        assertEquals(5.0, o1.pickupMinutes, 0.01)
+        assertEquals(5.0, o1.tripMinutes, 0.01)
+        assertTrue(o1.pickupAddress.contains("Getúlio Vargas"))
+        assertTrue(o1.destinationAddress.contains("Dutra"))
+
+        // Log real 2: com badge "+R$ 2,75" flutuante e "R. Rangel Pestana, 194"
+        val offer2 = UberOfferParser.parse(
+            listOf(
+                "+R\$\u00A02,75",
+                "UberX",
+                "R\$\u00A012,01",
+                "Est. de R\$1,13/km",
+                "4,98 (358)",
+                "Verificado",
+                "+10% de ganhos Uber Pro",
+                "5 min (1.5\u00A0km)",
+                "Rua Maestro Barreto, Aparecida, Aparecida",
+                "12 minutos (9.1\u00A0km)",
+                "R. Rangel Pestana, 194, Centro, Guaratinguetá",
+                "Tenho interesse"
+            ),
+            nowMs = 2_000L
+        )
+        assertEquals(ScreenKind.OFFER, offer2.kind)
+        val o2 = offer2.offer!!
+        assertEquals(12.01, o2.grossFare, 0.01)
+        assertEquals(4.98, o2.passengerRating!!, 0.01)
+        assertEquals(1.5, o2.pickupKm, 0.01)
+        assertEquals(9.1, o2.tripKm, 0.01)
+        assertEquals(12.0, o2.tripMinutes, 0.01)
+        assertTrue(o2.destinationAddress.contains("Rangel Pestana"))
+
+        // Log real 3: tela inicial online ("Não é possível ficar offline" / "Radar de Viagens")
+        val idle = UberOfferParser.parse(
+            listOf("Página inicial", "Pesquisar locais", "Radar de Viagens", "0", "Não é possível ficar offline", "Recomendado para você"),
+            nowMs = 3_000L
+        )
+        assertEquals(ScreenKind.ONLINE_IDLE, idle.kind)
+    }
 }
