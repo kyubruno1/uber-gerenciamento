@@ -17,6 +17,7 @@ sealed class TrackerEvent {
 class RideLifecycleTracker(
     private val acceptWindowMs: Long = 45_000L,
     private val minTripDurationBeforeCompleteMs: Long = 30_000L,
+    private val falseActiveResetMs: Long = 15_000L,
     private val offerDedupCooldownMs: Long = 20_000L
 ) {
     private sealed class State {
@@ -50,18 +51,24 @@ class RideLifecycleTracker(
                 val offer = screen.offer ?: return events
                 val evaluation = RideCalculator.evaluate(offer, settings)
 
-                // Se já existe uma oferta diferente visível, guarda a anterior como recusada/substituída.
+                // Se já existe uma oferta diferente visível, registra a anterior como recusada/substituída.
                 val current = state
                 if (current is State.OfferVisible && current.offer.fingerprint != offer.fingerprint) {
                     events.add(TrackerEvent.OfferRefused(current.offer, current.evaluation))
+                    lastOfferFingerprint = ""
+                    lastOfferEmittedMs = 0L
                 }
 
-                // Enquanto está em corrida ativa, ignora eventuais ofertas encadeadas sem sobrescrever a atual,
-                // exceto para mostrar o overlay informativo de próxima corrida.
-                val isDuplicate = offer.fingerprint == lastOfferFingerprint &&
+                // Só aplica dedup se a MESMA oferta ainda estiver visível (ou acabou de ser emitida em ActiveTrip).
+                // Se a oferta anterior saiu de tela / foi recusada, tocar de novo deve mostrar imediatamente.
+                val isSameVisibleOffer = current is State.OfferVisible &&
+                    current.offer.fingerprint == offer.fingerprint &&
+                    (nowMs - lastOfferEmittedMs) < offerDedupCooldownMs
+                val isSameActiveDuplicate = current is State.ActiveTrip &&
+                    offer.fingerprint == lastOfferFingerprint &&
                     (nowMs - lastOfferEmittedMs) < offerDedupCooldownMs
 
-                if (!isDuplicate) {
+                if (!isSameVisibleOffer && !isSameActiveDuplicate) {
                     lastOfferFingerprint = offer.fingerprint
                     lastOfferEmittedMs = nowMs
                     events.add(TrackerEvent.OfferShown(offer, evaluation))
@@ -107,6 +114,8 @@ class RideLifecycleTracker(
                         synced = false
                     )
                     state = State.ActiveTrip(ride = ride, acceptedAtMs = nowMs)
+                    lastOfferFingerprint = ""
+                    lastOfferEmittedMs = 0L
                     if (settings.autoRecordEnabled) {
                         events.add(TrackerEvent.RideAccepted(ride))
                     }
@@ -119,10 +128,13 @@ class RideLifecycleTracker(
                     is State.OfferVisible -> {
                         events.add(TrackerEvent.OfferRefused(current.offer, current.evaluation))
                         state = State.Idle
+                        lastOfferFingerprint = ""
+                        lastOfferEmittedMs = 0L
                     }
 
                     is State.ActiveTrip -> {
-                        if ((nowMs - current.acceptedAtMs) >= minTripDurationBeforeCompleteMs) {
+                        val elapsed = nowMs - current.acceptedAtMs
+                        if (elapsed >= minTripDurationBeforeCompleteMs) {
                             val completed = current.ride.copy(
                                 status = RideStatus.COMPLETED,
                                 completedAtMs = nowMs,
@@ -131,10 +143,21 @@ class RideLifecycleTracker(
                             )
                             events.add(TrackerEvent.RideCompleted(completed))
                             state = State.Idle
+                            lastOfferFingerprint = ""
+                            lastOfferEmittedMs = 0L
+                        } else if (elapsed <= falseActiveResetMs) {
+                            // Se voltou para tela online muito rápido, provavelmente foi um flash de mapa / falso aceite;
+                            // libera o estado para não bloquear a próxima corrida real.
+                            state = State.Idle
+                            lastOfferFingerprint = ""
+                            lastOfferEmittedMs = 0L
                         }
                     }
 
-                    State.Idle -> Unit
+                    State.Idle -> {
+                        lastOfferFingerprint = ""
+                        lastOfferEmittedMs = 0L
+                    }
                 }
             }
 
@@ -143,6 +166,8 @@ class RideLifecycleTracker(
                 if (current is State.OfferVisible && (nowMs - current.lastSeenMs) > acceptWindowMs) {
                     events.add(TrackerEvent.OfferRefused(current.offer, current.evaluation))
                     state = State.Idle
+                    lastOfferFingerprint = ""
+                    lastOfferEmittedMs = 0L
                 }
             }
         }
@@ -153,6 +178,8 @@ class RideLifecycleTracker(
     fun clearActiveTrip() {
         if (state is State.ActiveTrip) {
             state = State.Idle
+            lastOfferFingerprint = ""
+            lastOfferEmittedMs = 0L
         }
     }
 
