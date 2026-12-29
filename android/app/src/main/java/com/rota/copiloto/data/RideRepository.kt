@@ -2,6 +2,9 @@ package com.rota.copiloto.data
 
 import android.content.Context
 import android.net.Uri
+import com.rota.copiloto.core.FuelCalculator
+import com.rota.copiloto.core.FuelLog
+import com.rota.copiloto.core.FuelSummary
 import com.rota.copiloto.core.OfferLogEntry
 import com.rota.copiloto.core.PricingSettings
 import com.rota.copiloto.core.RecordedRide
@@ -29,6 +32,16 @@ class RideRepository(context: Context) {
 
     private val _rides = MutableStateFlow(db.getAllRides())
     val rides: StateFlow<List<RecordedRide>> = _rides.asStateFlow()
+
+    private val _fuelLogs = MutableStateFlow(db.getAllFuelLogs())
+    val fuelLogs: StateFlow<List<FuelLog>> = _fuelLogs.asStateFlow()
+
+    private val _fuelSummary = MutableStateFlow(FuelCalculator.summarize(_fuelLogs.value))
+    val fuelSummary: StateFlow<FuelSummary> = _fuelSummary.asStateFlow()
+
+    init {
+        applyAutoFuelToSettings()
+    }
 
     private val _offerLogs = MutableStateFlow(db.getOfferLogs())
     val offerLogs: StateFlow<List<OfferLogEntry>> = _offerLogs.asStateFlow()
@@ -70,6 +83,7 @@ class RideRepository(context: Context) {
                 netProfit = ride.netProfit,
                 rating = ride.rating,
                 accepted = true,
+                passengerRating = ride.passengerRating,
                 destinationHint = ride.destinationAddress,
                 fingerprint = ride.fingerprint
             )
@@ -111,6 +125,7 @@ class RideRepository(context: Context) {
                 netProfit = evaluation.netProfit,
                 rating = evaluation.rating,
                 accepted = false,
+                passengerRating = offer.passengerRating,
                 destinationHint = offer.destinationAddress,
                 fingerprint = offer.fingerprint
             )
@@ -133,7 +148,8 @@ class RideRepository(context: Context) {
             grossFare = finalFare + tips + tolls,
             totalKm = totalKm,
             totalMinutes = durationMinutes,
-            settings = _settings.value
+            settings = _settings.value,
+            passengerRating = current.passengerRating
         )
         val updated = current.copy(
             finalFare = finalFare,
@@ -189,9 +205,47 @@ class RideRepository(context: Context) {
         _diagnostics.value = emptyList()
     }
 
+    fun saveFuelLog(log: FuelLog) {
+        val normalized = log.copy(
+            totalAmount = if (log.totalAmount > 0.0) log.totalAmount else RideCalculator.roundMoney(log.liters * log.pricePerLiter),
+            updatedAtMs = System.currentTimeMillis(),
+            synced = false
+        )
+        db.upsertFuelLog(normalized)
+        refreshLocal()
+        applyAutoFuelToSettings()
+        syncPendingAsync()
+    }
+
+    fun deleteFuelLog(id: String) {
+        val existing = _fuelLogs.value.firstOrNull { it.id == id } ?: return
+        db.upsertFuelLog(
+            existing.copy(
+                deleted = true,
+                updatedAtMs = System.currentTimeMillis(),
+                synced = false
+            )
+        )
+        refreshLocal()
+        applyAutoFuelToSettings()
+        syncPendingAsync()
+    }
+
+    private fun applyAutoFuelToSettings() {
+        val summary = FuelCalculator.summarize(_fuelLogs.value)
+        _fuelSummary.value = summary
+        val applied = FuelCalculator.applyToSettings(_settings.value, summary)
+        if (applied != _settings.value) {
+            store.saveSettings(applied)
+            _settings.value = applied
+        }
+    }
+
     fun refreshLocal() {
         _rides.value = db.getAllRides()
         _offerLogs.value = db.getOfferLogs()
+        _fuelLogs.value = db.getAllFuelLogs()
+        _fuelSummary.value = FuelCalculator.summarize(_fuelLogs.value)
     }
 
     suspend fun signInWithPassword(email: String, password: String): ApiResult<Unit> {
@@ -271,15 +325,12 @@ class RideRepository(context: Context) {
             return _syncMessage.value
         }
 
-        val pending = db.getUnsyncedRides()
-        if (pending.isEmpty()) {
-            _syncMessage.value = "Tudo sincronizado com o Rota"
-            return _syncMessage.value
-        }
+        val pendingRides = db.getUnsyncedRides()
+        val pendingFuel = db.getUnsyncedFuelLogs()
 
         var syncedCount = 0
         var lastError: String? = null
-        for (ride in pending) {
+        for (ride in pendingRides) {
             when (val res = supabase.upsertRide(activeSession, ride)) {
                 is ApiResult.Ok -> {
                     db.markRideSynced(ride.id)
@@ -291,7 +342,32 @@ class RideRepository(context: Context) {
                 }
             }
         }
+        for (fuel in pendingFuel) {
+            when (val res = supabase.upsertFuelLog(activeSession, fuel)) {
+                is ApiResult.Ok -> {
+                    db.markFuelLogSynced(fuel.id)
+                    syncedCount++
+                }
+                is ApiResult.Err -> {
+                    if (lastError == null) lastError = res.message
+                    break
+                }
+            }
+        }
+        if (lastError == null) {
+            val remoteFuel = supabase.fetchFuelLogs(activeSession)
+            if (remoteFuel is ApiResult.Ok) {
+                val localMap = db.getAllFuelLogs().associateBy { it.id }
+                remoteFuel.data.forEach { remote ->
+                    val local = localMap[remote.id]
+                    if (local == null || remote.updatedAtMs >= local.updatedAtMs) {
+                        db.upsertFuelLog(remote)
+                    }
+                }
+            }
+        }
         refreshLocal()
+        applyAutoFuelToSettings()
         val now = System.currentTimeMillis()
         if (syncedCount > 0) {
             store.setLastSyncMs(now)
@@ -299,7 +375,8 @@ class RideRepository(context: Context) {
         }
         _syncMessage.value = when {
             lastError != null -> "Sincronização pendente: $lastError"
-            else -> "$syncedCount corrida(s) enviada(s) ao Rota"
+            syncedCount > 0 -> "$syncedCount registro(s) sincronizado(s) com o Rota"
+            else -> "Tudo sincronizado com o Rota"
         }
         return _syncMessage.value
     }

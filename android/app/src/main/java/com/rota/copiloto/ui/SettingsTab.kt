@@ -11,6 +11,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,16 +43,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.rota.copiloto.core.RideCalculator
+import com.rota.copiloto.core.RideOffer
 import com.rota.copiloto.data.ApiResult
 import com.rota.copiloto.data.RideRepository
+import com.rota.copiloto.service.OverlayController
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsTab(
@@ -61,6 +70,7 @@ fun SettingsTab(
     val ptBr = Locale("pt", "BR")
 
     val settings by repo.settings.collectAsState()
+    val fuelSummary by repo.fuelSummary.collectAsState()
     val session by repo.session.collectAsState()
     val syncMessage by repo.syncMessage.collectAsState()
     val diagnostics by repo.diagnostics.collectAsState()
@@ -84,10 +94,10 @@ fun SettingsTab(
 
     // Editable pricing fields
     var consumption by remember(settings.consumptionKmPerL) {
-        mutableStateOf("%.1f".format(ptBr, settings.consumptionKmPerL))
+        mutableStateOf("%.2f".format(ptBr, settings.consumptionKmPerL))
     }
     var fuelPrice by remember(settings.fuelPricePerL) {
-        mutableStateOf("%.2f".format(ptBr, settings.fuelPricePerL))
+        mutableStateOf("%.3f".format(ptBr, settings.fuelPricePerL))
     }
     var maintRate by remember(settings.maintenancePerKm) {
         mutableStateOf("%.2f".format(ptBr, settings.maintenancePerKm))
@@ -109,6 +119,12 @@ fun SettingsTab(
     }
     var greenNet by remember(settings.greenMinNetProfit) {
         mutableStateOf("%.2f".format(ptBr, settings.greenMinNetProfit))
+    }
+    var passGreen by remember(settings.passengerGreenMinRating) {
+        mutableStateOf("%.2f".format(ptBr, settings.passengerGreenMinRating))
+    }
+    var passYellow by remember(settings.passengerYellowMinRating) {
+        mutableStateOf("%.2f".format(ptBr, settings.passengerYellowMinRating))
     }
     var saveFeedback by remember { mutableStateOf("") }
 
@@ -152,7 +168,7 @@ fun SettingsTab(
             )
             PermissionRow(
                 title = "Notificações",
-                subtitle = if (notifGranted) "Liberadas" else "Para confirmar/ajustar corridas aceitas",
+                subtitle = if (notifGranted) "Liberadas" else "Para alertas com mapas e confirmar corridas",
                 ok = notifGranted,
                 actionLabel = "Permitir",
                 onAction = {
@@ -175,12 +191,113 @@ fun SettingsTab(
             }
         }
 
-        // 2. Operation toggles
-        SectionCard("2. Funcionamento") {
+        // 2. GigU-style Overlay Customization
+        SectionCard("2. Aparência do card (estilo GigU)") {
+            val fs = settings.overlayFontScale
+            val op = settings.overlayOpacity
+
+            // Preview compacto em tempo real
+            Surface(
+                color = Color(0xFF0B1216).copy(alpha = op),
+                border = BorderStroke(1.5.dp, RotaColors.Green),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Prévia · UberX · R$ 27,50 · 10,0 km · 23 min",
+                        color = Color(0xFFE5E7EB),
+                        fontSize = (11f * fs).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PreviewPill("R$/KM", "R$ 2,75", RotaColors.Green, fs, Modifier.weight(1f))
+                        PreviewPill("R$/HORA", "R$ 49", RotaColors.Green, fs, Modifier.weight(1f))
+                        if (settings.overlayShowPassengerRating) {
+                            PreviewPill("NOTA", "★ 4,87", RotaColors.Green, fs, Modifier.weight(0.85f))
+                        }
+                    }
+                    Text(
+                        "LÍQUIDO  R$ 18,90",
+                        color = Color(0xFF86EFAC),
+                        fontSize = (15f * fs).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            SliderRow(
+                label = "Tempo de exibição: ${settings.overlayDurationSeconds}s",
+                value = settings.overlayDurationSeconds.toFloat(),
+                range = 5f..60f,
+                onChange = { repo.updateSettings(settings.copy(overlayDurationSeconds = it.roundToInt())) }
+            )
+            SliderRow(
+                label = "Tamanho da fonte: ${(settings.overlayFontScale * 100).roundToInt()}%",
+                value = settings.overlayFontScale,
+                range = 0.8f..1.4f,
+                onChange = { repo.updateSettings(settings.copy(overlayFontScale = it)) }
+            )
+            SliderRow(
+                label = "Opacidade do card: ${(settings.overlayOpacity * 100).roundToInt()}%",
+                value = settings.overlayOpacity,
+                range = 0.4f..1.0f,
+                onChange = { repo.updateSettings(settings.copy(overlayOpacity = it)) }
+            )
+            SliderRow(
+                label = "Largura do card: ${settings.overlayWidthPercent}%",
+                value = settings.overlayWidthPercent.toFloat(),
+                range = 80f..100f,
+                onChange = { repo.updateSettings(settings.copy(overlayWidthPercent = it.roundToInt())) }
+            )
             ToggleRow(
-                title = "Mostrar card flutuante",
+                title = "Modo compacto (esconde detalhes extras)",
+                checked = settings.overlayCompactMode,
+                onChange = { repo.updateSettings(settings.copy(overlayCompactMode = it)) }
+            )
+            ToggleRow(
+                title = "Mostrar nota do passageiro no card",
+                checked = settings.overlayShowPassengerRating,
+                onChange = { repo.updateSettings(settings.copy(overlayShowPassengerRating = it)) }
+            )
+            ToggleRow(
+                title = "Botões de mapa (Embarque / Desembarque) no card",
+                checked = settings.overlayShowMapButtons,
+                onChange = { repo.updateSettings(settings.copy(overlayShowMapButtons = it)) }
+            )
+            OutlinedButton(
+                onClick = {
+                    val sample = RideOffer(
+                        grossFare = 27.50,
+                        pickupKm = 1.4,
+                        tripKm = 8.6,
+                        pickupMinutes = 4.0,
+                        tripMinutes = 19.0,
+                        category = "UberX",
+                        passengerRating = 4.87,
+                        pickupAddress = "Av. Paulista, 1000 - São Paulo",
+                        destinationAddress = "Parque Ibirapuera - São Paulo"
+                    )
+                    OverlayController(context).show(sample, RideCalculator.evaluate(sample, settings), settings)
+                },
+                enabled = overlayAllowed,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Testar card flutuante na tela")
+            }
+        }
+
+        // 3. Operation toggles
+        SectionCard("3. Funcionamento e notificações") {
+            ToggleRow(
+                title = "Mostrar card flutuante ao tocar oferta",
                 checked = settings.overlayEnabled,
                 onChange = { repo.updateSettings(settings.copy(overlayEnabled = it)) }
+            )
+            ToggleRow(
+                title = "Notificação estilo GigU com botões de mapa",
+                checked = settings.offerNotificationsEnabled,
+                onChange = { repo.updateSettings(settings.copy(offerNotificationsEnabled = it)) }
             )
             ToggleRow(
                 title = "Registrar corridas aceitas automaticamente",
@@ -196,11 +313,23 @@ fun SettingsTab(
             )
         }
 
-        // 3. Vehicle costs and thresholds
-        SectionCard("3. Veículo, custos e metas do semáforo") {
+        // 4. Vehicle costs and thresholds
+        SectionCard("4. Custos e metas do semáforo") {
+            val autoFuelNote = buildString {
+                if (fuelSummary.averageKmPerL != null) {
+                    append("Consumo km/L automático (${fuelSummary.validIntervals} tanque(s) cheio(s)). ")
+                } else {
+                    append("Consumo provisório até você registrar 2 tanques cheios na aba Combustível. ")
+                }
+                if (fuelSummary.latestPricePerLiter != null) {
+                    append("Preço/L sempre vem do último abastecimento.")
+                }
+            }
+            Text(autoFuelNote, color = RotaColors.Green, fontSize = 12.sp)
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NumField("Consumo (km/L)", consumption, { consumption = it }, Modifier.weight(1f))
-                NumField("Combustível (R$/L)", fuelPrice, { fuelPrice = it }, Modifier.weight(1f))
+                NumField("Preço/L (R$)", fuelPrice, { fuelPrice = it }, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NumField("Manutenção (R$/km)", maintRate, { maintRate = it }, Modifier.weight(1f))
@@ -215,20 +344,26 @@ fun SettingsTab(
                 NumField("Verde R$/h", greenH, { greenH = it }, Modifier.weight(1f))
                 NumField("Amarelo R$/h", yellowH, { yellowH = it }, Modifier.weight(1f))
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Nota verde ≥", passGreen, { passGreen = it }, Modifier.weight(1f))
+                NumField("Nota amarela ≥", passYellow, { passYellow = it }, Modifier.weight(1f))
+            }
             NumField("Lucro líq. mínimo verde (R$)", greenNet, { greenNet = it }, Modifier.fillMaxWidth())
 
             Button(
                 onClick = {
                     repo.updateSettings(
                         settings.copy(
-                            consumptionKmPerL = parseNum(consumption).coerceAtLeast(1.0),
-                            fuelPricePerL = parseNum(fuelPrice).coerceAtLeast(0.0),
+                            consumptionKmPerL = fuelSummary.averageKmPerL ?: parseNum(consumption).coerceAtLeast(1.0),
+                            fuelPricePerL = fuelSummary.latestPricePerLiter ?: parseNum(fuelPrice).coerceAtLeast(0.0),
                             maintenancePerKm = parseNum(maintRate).coerceAtLeast(0.0),
                             tiresPerKm = parseNum(tiresRate).coerceAtLeast(0.0),
                             greenMinPerKm = parseNum(greenKm).coerceAtLeast(0.0),
                             yellowMinPerKm = parseNum(yellowKm).coerceAtLeast(0.0),
                             greenMinPerHour = parseNum(greenH).coerceAtLeast(0.0),
                             yellowMinPerHour = parseNum(yellowH).coerceAtLeast(0.0),
+                            passengerGreenMinRating = parseNum(passGreen).coerceIn(3.0, 5.0),
+                            passengerYellowMinRating = parseNum(passYellow).coerceIn(3.0, 5.0),
                             greenMinNetProfit = parseNum(greenNet).coerceAtLeast(0.0)
                         )
                     )
@@ -243,8 +378,8 @@ fun SettingsTab(
             }
         }
 
-        // 4. Supabase Sync
-        SectionCard("4. Conta Rota (Supabase)") {
+        // 5. Supabase Sync
+        SectionCard("5. Conta Rota (Supabase)") {
             if (session != null) {
                 Text(
                     "Conectado: ${session!!.email}",
@@ -342,8 +477,8 @@ fun SettingsTab(
             }
         }
 
-        // 5. Diagnostic capture (in case Uber changes card text)
-        SectionCard("5. Diagnóstico de layout da Uber") {
+        // 6. Diagnostic capture (in case Uber changes card text)
+        SectionCard("6. Diagnóstico de layout da Uber") {
             ToggleRow(
                 title = "Salvar texto bruto localmente para diagnóstico",
                 checked = settings.diagnosticCaptureEnabled,
@@ -375,6 +510,42 @@ fun SettingsTab(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun PreviewPill(
+    label: String,
+    value: String,
+    color: Color,
+    fontScale: Float,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(color, RoundedCornerShape(8.dp))
+            .padding(vertical = 5.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = Color(0xFFE2E8F0), fontSize = (8.5f * fontScale).sp, fontWeight = FontWeight.Bold)
+        Text(value, color = Color.White, fontSize = (12.5f * fontScale).sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit
+) {
+    Column {
+        Text(label, color = RotaColors.TextPrimary, fontSize = 12.5.sp)
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range
+        )
     }
 }
 

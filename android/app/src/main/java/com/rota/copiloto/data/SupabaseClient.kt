@@ -1,8 +1,10 @@
 package com.rota.copiloto.data
 
 import com.rota.copiloto.BuildConfig
+import com.rota.copiloto.core.FuelLog
 import com.rota.copiloto.core.PricingSettings
 import com.rota.copiloto.core.RecordedRide
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -133,6 +135,7 @@ class SupabaseClient(
                 .put("category", ride.category)
                 .put("pickup_address", ride.pickupAddress)
                 .put("destination_address", ride.destinationAddress)
+                .put("passenger_rating", ride.passengerRating ?: JSONObject.NULL)
                 .put("offered_fare", ride.offeredFare)
                 .put("final_fare", ride.finalFare)
                 .put("tips", ride.tips)
@@ -167,6 +170,87 @@ class SupabaseClient(
                     }
                 }
             }.getOrElse { ApiResult.Err("Sem conexão para sincronizar: ${it.localizedMessage}") }
+        }
+
+    suspend fun upsertFuelLog(session: AuthSession, log: FuelLog): ApiResult<Unit> =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("id", log.id)
+                .put("user_id", session.userId)
+                .put("fill_date", log.fillDate)
+                .put("filled_at", log.filledAtIso())
+                .put("odometer_km", log.odometerKm)
+                .put("liters", log.liters)
+                .put("price_per_liter", log.pricePerLiter)
+                .put("total_amount", log.totalAmount)
+                .put("full_tank", log.fullTank)
+                .put("station", log.station)
+                .put("notes", log.notes)
+                .put("deleted", log.deleted)
+                .put("updated_at", log.updatedAtIso())
+
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/fuel_logs?on_conflict=id")
+                .addHeader("apikey", publishableKey)
+                .addHeader("Authorization", "Bearer ${session.accessToken}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+
+            runCatching {
+                http.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) ApiResult.Ok(Unit)
+                    else ApiResult.Err(parseFriendlyError(body, resp.code), extractErrorCode(body))
+                }
+            }.getOrElse { ApiResult.Err("Sem conexão para sincronizar abastecimento: ${it.localizedMessage}") }
+        }
+
+    suspend fun fetchFuelLogs(session: AuthSession): ApiResult<List<FuelLog>> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/fuel_logs?select=*&user_id=eq.${session.userId}&order=fill_date.desc&limit=200")
+                .addHeader("apikey", publishableKey)
+                .addHeader("Authorization", "Bearer ${session.accessToken}")
+                .get()
+                .build()
+
+            runCatching {
+                http.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@withContext ApiResult.Err(parseFriendlyError(body, resp.code), extractErrorCode(body))
+                    }
+                    val arr = JSONArray(body)
+                    val out = mutableListOf<FuelLog>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val filledAtMs = runCatching { Instant.parse(o.optString("filled_at")).toEpochMilli() }
+                            .getOrDefault(System.currentTimeMillis())
+                        val updatedAtMs = runCatching { Instant.parse(o.optString("updated_at")).toEpochMilli() }
+                            .getOrDefault(filledAtMs)
+                        out.add(
+                            FuelLog(
+                                id = o.getString("id"),
+                                fillDate = o.optString("fill_date", ""),
+                                filledAtMs = filledAtMs,
+                                odometerKm = o.optDouble("odometer_km", 0.0),
+                                liters = o.optDouble("liters", 0.0),
+                                pricePerLiter = o.optDouble("price_per_liter", 0.0),
+                                totalAmount = o.optDouble("total_amount", 0.0),
+                                fullTank = o.optBoolean("full_tank", true),
+                                station = o.optString("station", ""),
+                                notes = o.optString("notes", ""),
+                                deleted = o.optBoolean("deleted", false),
+                                updatedAtMs = updatedAtMs,
+                                synced = true
+                            )
+                        )
+                    }
+                    ApiResult.Ok(out)
+                }
+            }.getOrElse { ApiResult.Err("Falha ao buscar abastecimentos: ${it.localizedMessage}") }
         }
 
     suspend fun fetchRotaSettings(

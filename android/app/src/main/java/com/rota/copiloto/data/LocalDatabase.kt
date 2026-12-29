@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.rota.copiloto.core.FuelLog
 import com.rota.copiloto.core.OfferLogEntry
 import com.rota.copiloto.core.RecordedRide
 import com.rota.copiloto.core.RideStatus
@@ -16,7 +17,7 @@ data class DiagnosticDump(
     val rawText: String
 )
 
-class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto.db", null, 1) {
+class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -31,6 +32,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
                 category TEXT NOT NULL,
                 pickup_address TEXT NOT NULL,
                 destination_address TEXT NOT NULL,
+                passenger_rating REAL,
                 offered_fare REAL NOT NULL,
                 final_fare REAL NOT NULL,
                 tips REAL NOT NULL,
@@ -64,6 +66,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
                 net_profit REAL NOT NULL,
                 rating TEXT NOT NULL,
                 accepted INTEGER NOT NULL,
+                passenger_rating REAL,
                 destination_hint TEXT NOT NULL,
                 fingerprint TEXT NOT NULL
             )
@@ -81,9 +84,39 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
             )
             """.trimIndent()
         )
+        createFuelLogsTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE rides ADD COLUMN passenger_rating REAL") }
+            runCatching { db.execSQL("ALTER TABLE offer_logs ADD COLUMN passenger_rating REAL") }
+            createFuelLogsTable(db)
+        }
+    }
+
+    private fun createFuelLogsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS fuel_logs (
+                id TEXT PRIMARY KEY,
+                fill_date TEXT NOT NULL,
+                filled_at_ms INTEGER NOT NULL,
+                odometer_km REAL NOT NULL,
+                liters REAL NOT NULL,
+                price_per_liter REAL NOT NULL,
+                total_amount REAL NOT NULL,
+                full_tank INTEGER NOT NULL DEFAULT 1,
+                station TEXT NOT NULL,
+                notes TEXT NOT NULL,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL,
+                synced INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_fuel_logs_date ON fuel_logs(fill_date DESC, odometer_km DESC)")
+    }
 
     fun upsertRide(ride: RecordedRide) {
         val values = ContentValues().apply {
@@ -96,6 +129,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
             put("category", ride.category)
             put("pickup_address", ride.pickupAddress)
             put("destination_address", ride.destinationAddress)
+            if (ride.passengerRating != null) put("passenger_rating", ride.passengerRating) else putNull("passenger_rating")
             put("offered_fare", ride.offeredFare)
             put("final_fare", ride.finalFare)
             put("tips", ride.tips)
@@ -164,6 +198,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
             put("net_profit", entry.netProfit)
             put("rating", entry.rating.name)
             put("accepted", if (entry.accepted) 1 else 0)
+            if (entry.passengerRating != null) put("passenger_rating", entry.passengerRating) else putNull("passenger_rating")
             put("destination_hint", entry.destinationHint)
             put("fingerprint", entry.fingerprint)
         }
@@ -194,6 +229,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
                         netProfit = c.getDouble(c.getColumnIndexOrThrow("net_profit")),
                         rating = rating,
                         accepted = c.getInt(c.getColumnIndexOrThrow("accepted")) == 1,
+                        passengerRating = c.getColumnIndex("passenger_rating").takeIf { it >= 0 && !c.isNull(it) }?.let { c.getDouble(it) },
                         destinationHint = c.getString(c.getColumnIndexOrThrow("destination_hint")),
                         fingerprint = c.getString(c.getColumnIndexOrThrow("fingerprint"))
                     )
@@ -239,6 +275,68 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
         writableDatabase.delete("diagnostics", null, null)
     }
 
+    fun upsertFuelLog(log: FuelLog) {
+        val values = ContentValues().apply {
+            put("id", log.id)
+            put("fill_date", log.fillDate)
+            put("filled_at_ms", log.filledAtMs)
+            put("odometer_km", log.odometerKm)
+            put("liters", log.liters)
+            put("price_per_liter", log.pricePerLiter)
+            put("total_amount", log.totalAmount)
+            put("full_tank", if (log.fullTank) 1 else 0)
+            put("station", log.station)
+            put("notes", log.notes)
+            put("deleted", if (log.deleted) 1 else 0)
+            put("updated_at_ms", log.updatedAtMs)
+            put("synced", if (log.synced) 1 else 0)
+        }
+        writableDatabase.insertWithOnConflict("fuel_logs", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getAllFuelLogs(limit: Int = 300): List<FuelLog> {
+        val list = mutableListOf<FuelLog>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM fuel_logs ORDER BY fill_date DESC, filled_at_ms DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) list.add(readFuelLog(c))
+        }
+        return list
+    }
+
+    fun getUnsyncedFuelLogs(): List<FuelLog> {
+        val list = mutableListOf<FuelLog>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM fuel_logs WHERE synced = 0 ORDER BY updated_at_ms ASC LIMIT 100",
+            null
+        ).use { c ->
+            while (c.moveToNext()) list.add(readFuelLog(c))
+        }
+        return list
+    }
+
+    fun markFuelLogSynced(id: String) {
+        val values = ContentValues().apply { put("synced", 1) }
+        writableDatabase.update("fuel_logs", values, "id = ?", arrayOf(id))
+    }
+
+    private fun readFuelLog(c: android.database.Cursor): FuelLog = FuelLog(
+        id = c.getString(c.getColumnIndexOrThrow("id")),
+        fillDate = c.getString(c.getColumnIndexOrThrow("fill_date")),
+        filledAtMs = c.getLong(c.getColumnIndexOrThrow("filled_at_ms")),
+        odometerKm = c.getDouble(c.getColumnIndexOrThrow("odometer_km")),
+        liters = c.getDouble(c.getColumnIndexOrThrow("liters")),
+        pricePerLiter = c.getDouble(c.getColumnIndexOrThrow("price_per_liter")),
+        totalAmount = c.getDouble(c.getColumnIndexOrThrow("total_amount")),
+        fullTank = c.getInt(c.getColumnIndexOrThrow("full_tank")) == 1,
+        station = c.getString(c.getColumnIndexOrThrow("station")),
+        notes = c.getString(c.getColumnIndexOrThrow("notes")),
+        deleted = c.getInt(c.getColumnIndexOrThrow("deleted")) == 1,
+        updatedAtMs = c.getLong(c.getColumnIndexOrThrow("updated_at_ms")),
+        synced = c.getInt(c.getColumnIndexOrThrow("synced")) == 1
+    )
+
     private fun readRide(c: android.database.Cursor): RecordedRide {
         val completedIdx = c.getColumnIndexOrThrow("completed_at_ms")
         val rating = runCatching { TrafficRating.valueOf(c.getString(c.getColumnIndexOrThrow("rating"))) }
@@ -253,6 +351,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, "rota_copiloto
             category = c.getString(c.getColumnIndexOrThrow("category")),
             pickupAddress = c.getString(c.getColumnIndexOrThrow("pickup_address")),
             destinationAddress = c.getString(c.getColumnIndexOrThrow("destination_address")),
+            passengerRating = c.getColumnIndex("passenger_rating").takeIf { it >= 0 && !c.isNull(it) }?.let { c.getDouble(it) },
             offeredFare = c.getDouble(c.getColumnIndexOrThrow("offered_fare")),
             finalFare = c.getDouble(c.getColumnIndexOrThrow("final_fare")),
             tips = c.getDouble(c.getColumnIndexOrThrow("tips")),

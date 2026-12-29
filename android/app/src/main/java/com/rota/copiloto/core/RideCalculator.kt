@@ -9,7 +9,8 @@ object RideCalculator {
             grossFare = offer.grossFare,
             totalKm = offer.totalKm,
             totalMinutes = offer.totalMinutes,
-            settings = settings
+            settings = settings,
+            passengerRating = offer.passengerRating
         )
     }
 
@@ -17,7 +18,8 @@ object RideCalculator {
         grossFare: Double,
         totalKm: Double,
         totalMinutes: Double,
-        settings: PricingSettings
+        settings: PricingSettings,
+        passengerRating: Double? = null
     ): RideEvaluation {
         val safeKm = totalKm.coerceAtLeast(0.0)
         val safeMin = totalMinutes.coerceAtLeast(0.0)
@@ -47,6 +49,26 @@ object RideCalculator {
             settings = settings
         )
 
+        val kmRating = when {
+            grossPerKm == null -> TrafficRating.YELLOW
+            grossPerKm >= settings.greenMinPerKm -> TrafficRating.GREEN
+            grossPerKm >= settings.yellowMinPerKm -> TrafficRating.YELLOW
+            else -> TrafficRating.RED
+        }
+        val hourRating = when {
+            netPerHour == null -> TrafficRating.YELLOW
+            netPerHour >= settings.greenMinPerHour -> TrafficRating.GREEN
+            netPerHour >= settings.yellowMinPerHour -> TrafficRating.YELLOW
+            else -> TrafficRating.RED
+        }
+        val passengerStatus = passengerRating?.let { rating ->
+            when {
+                rating >= settings.passengerGreenMinRating -> TrafficRating.GREEN
+                rating >= settings.passengerYellowMinRating -> TrafficRating.YELLOW
+                else -> TrafficRating.RED
+            }
+        }
+
         return RideEvaluation(
             grossFare = roundMoney(grossFare),
             fuelCost = roundMoney(fuelCost),
@@ -60,6 +82,9 @@ object RideCalculator {
             grossPerHour = grossPerHour,
             netPerHour = netPerHour,
             rating = rating,
+            kmRating = kmRating,
+            hourRating = hourRating,
+            passengerRatingStatus = passengerStatus,
             reason = reason
         )
     }

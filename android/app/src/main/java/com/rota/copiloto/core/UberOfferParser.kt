@@ -24,6 +24,9 @@ object UberOfferParser {
     private val distanceMetersRegex = Regex("""(\d{2,4})\s*m\b(?!in)""", RegexOption.IGNORE_CASE)
     private val durationHourMinRegex = Regex("""(\d+)\s*h(?:oras?|rs?)?\s*(\d+)?\s*(?:min|m)?""", RegexOption.IGNORE_CASE)
     private val durationMinRegex = Regex("""(\d+)\s*min(?:utos?)?\b""", RegexOption.IGNORE_CASE)
+    private val starRatingRegex = Regex("""[★⭐]\s*([3-5][.,]\d{1,2})\b""")
+    private val labeledRatingRegex = Regex("""(?:nota|avalia[cç][aã]o|rating)\s*[:\-]?\s*([3-5][.,]\d{1,2})\b""", RegexOption.IGNORE_CASE)
+    private val standaloneRatingRegex = Regex("""^([3-5][.,]\d{2})$""")
 
     private val offerKeywords = listOf(
         "aceitar",
@@ -141,6 +144,7 @@ object UberOfferParser {
 
             if (pickupKm + tripKm > 0.0 || pickupMin + tripMin > 0.0) {
                 val category = extractCategory(cleaned)
+                val passengerRating = extractPassengerRating(cleaned)
                 val addresses = extractAddresses(cleaned)
                 val pickupAddress = addresses.getOrElse(0) { "" }
                 val destinationAddress = addresses.getOrElse(1) { "" }
@@ -164,6 +168,7 @@ object UberOfferParser {
                     category = category,
                     pickupAddress = pickupAddress,
                     destinationAddress = destinationAddress,
+                    passengerRating = passengerRating,
                     timestampMs = nowMs,
                     fingerprint = fingerprint,
                     rawSnippet = cleaned.take(16).joinToString(" | ")
@@ -273,6 +278,34 @@ object UberOfferParser {
             if (found != null) return found
         }
         return "Uber"
+    }
+
+    private fun extractPassengerRating(lines: List<String>): Double? {
+        for (line in lines) {
+            starRatingRegex.find(line)?.groupValues?.get(1)?.let { raw ->
+                val v = raw.replace(",", ".").toDoubleOrNull()
+                if (v != null && v in 3.0..5.0) return RideCalculator.roundMoney(v)
+            }
+            labeledRatingRegex.find(line)?.groupValues?.get(1)?.let { raw ->
+                val v = raw.replace(",", ".").toDoubleOrNull()
+                if (v != null && v in 3.0..5.0) return RideCalculator.roundMoney(v)
+            }
+        }
+        for (line in lines) {
+            val trimmed = line.trim()
+            standaloneRatingRegex.find(trimmed)?.groupValues?.get(1)?.let { raw ->
+                val v = raw.replace(",", ".").toDoubleOrNull()
+                if (v != null && v in 3.0..5.0) return RideCalculator.roundMoney(v)
+            }
+            // Padrão Uber comum: "4,89 (120)" ou "4.91 · Verificado"
+            val ratingWithMeta = Regex("""\b([3-5][.,]\d{2})\s*(?:\(\d+\)|·|•|verificad|estrel)""", RegexOption.IGNORE_CASE)
+                .find(trimmed)?.groupValues?.get(1)
+            if (ratingWithMeta != null) {
+                val v = ratingWithMeta.replace(",", ".").toDoubleOrNull()
+                if (v != null && v in 3.0..5.0) return RideCalculator.roundMoney(v)
+            }
+        }
+        return null
     }
 
     private fun extractAddresses(lines: List<String>): List<String> {

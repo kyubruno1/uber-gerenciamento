@@ -160,4 +160,86 @@ class CoreEngineTest {
         assertEquals(1, events.size)
         assertTrue(events[0] is TrackerEvent.OfferRefused)
     }
+
+    @Test
+    fun parsesPassengerRatingFromUberOffer() {
+        val lines1 = listOf(
+            "UberX",
+            "R$ 22,40",
+            "★ 4,87",
+            "1,2 km (4 min)",
+            "7,5 km (16 min)",
+            "Aceitar"
+        )
+        val p1 = UberOfferParser.parse(lines1)
+        assertEquals(4.87, p1.offer!!.passengerRating!!, 0.01)
+
+        val lines2 = listOf(
+            "Comfort",
+            "R$ 30,00",
+            "4,63 (42)",
+            "1,0 km (3 min)",
+            "10,0 km (20 min)",
+            "Aceitar"
+        )
+        val p2 = UberOfferParser.parse(lines2)
+        assertEquals(4.63, p2.offer!!.passengerRating!!, 0.01)
+        val eval2 = RideCalculator.evaluate(p2.offer!!, defaultSettings)
+        assertEquals(TrafficRating.RED, eval2.passengerRatingStatus)
+    }
+
+    @Test
+    fun calculatesFuelConsumptionWeightedAndUsesLatestPrice() {
+        val logs = listOf(
+            FuelLog(
+                id = "1",
+                fillDate = "2026-12-01",
+                filledAtMs = 1_000L,
+                odometerKm = 50_000.0,
+                liters = 30.0,
+                pricePerLiter = 5.50,
+                fullTank = true
+            ),
+            // Abastecimento parcial no meio: 10 L devem ser somados no próximo tanque cheio
+            FuelLog(
+                id = "2",
+                fillDate = "2026-12-05",
+                filledAtMs = 2_000L,
+                odometerKm = 50_200.0,
+                liters = 10.0,
+                pricePerLiter = 5.79,
+                fullTank = false
+            ),
+            // Tanque cheio: 500 km rodados usando 10 + 30 = 40 L => 12,50 km/L
+            FuelLog(
+                id = "3",
+                fillDate = "2026-12-10",
+                filledAtMs = 3_000L,
+                odometerKm = 50_500.0,
+                liters = 30.0,
+                pricePerLiter = 6.19,
+                fullTank = true
+            ),
+            // Abastecimento parcial mais recente: não fecha novo intervalo, mas ATUALIZA o preço/L!
+            FuelLog(
+                id = "4",
+                fillDate = "2026-12-12",
+                filledAtMs = 4_000L,
+                odometerKm = 50_600.0,
+                liters = 15.0,
+                pricePerLiter = 6.49,
+                fullTank = false
+            )
+        )
+
+        val summary = FuelCalculator.summarize(logs)
+        assertEquals(1, summary.validIntervals)
+        assertEquals(12.50, summary.averageKmPerL!!, 0.01)
+        assertEquals(12.50, summary.lastTankKmPerL!!, 0.01)
+        assertEquals(6.49, summary.latestPricePerLiter!!, 0.001)
+
+        val applied = FuelCalculator.applyToSettings(defaultSettings, summary)
+        assertEquals(12.50, applied.consumptionKmPerL, 0.01)
+        assertEquals(6.49, applied.fuelPricePerL, 0.001)
+    }
 }

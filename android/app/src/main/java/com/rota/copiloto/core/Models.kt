@@ -36,7 +36,16 @@ data class PricingSettings(
     val greenMinPerHour: Double = 45.0,
     val yellowMinPerHour: Double = 30.0,
     val greenMinNetProfit: Double = 8.0,
-    val overlayDurationSeconds: Int = 18,
+    val overlayDurationSeconds: Int = 15,
+    val overlayFontScale: Float = 1.0f,
+    val overlayOpacity: Float = 0.94f,
+    val overlayWidthPercent: Int = 94,
+    val overlayCompactMode: Boolean = false,
+    val overlayShowPassengerRating: Boolean = true,
+    val overlayShowMapButtons: Boolean = true,
+    val offerNotificationsEnabled: Boolean = true,
+    val passengerGreenMinRating: Double = 4.85,
+    val passengerYellowMinRating: Double = 4.70,
     val overlayEnabled: Boolean = true,
     val autoRecordEnabled: Boolean = true,
     val diagnosticCaptureEnabled: Boolean = false
@@ -62,6 +71,7 @@ data class RideOffer(
     val category: String = "Uber",
     val pickupAddress: String = "",
     val destinationAddress: String = "",
+    val passengerRating: Double? = null,
     val timestampMs: Long = System.currentTimeMillis(),
     val fingerprint: String = "",
     val rawSnippet: String = ""
@@ -83,6 +93,9 @@ data class RideEvaluation(
     val grossPerHour: Double?,
     val netPerHour: Double?,
     val rating: TrafficRating,
+    val kmRating: TrafficRating = rating,
+    val hourRating: TrafficRating = rating,
+    val passengerRatingStatus: TrafficRating? = null,
     val reason: String
 )
 
@@ -96,6 +109,7 @@ data class RecordedRide(
     val category: String = "Uber",
     val pickupAddress: String = "",
     val destinationAddress: String = "",
+    val passengerRating: Double? = null,
     val offeredFare: Double,
     val finalFare: Double = offeredFare,
     val tips: Double = 0.0,
@@ -130,6 +144,7 @@ data class OfferLogEntry(
     val netProfit: Double,
     val rating: TrafficRating,
     val accepted: Boolean,
+    val passengerRating: Double? = null,
     val destinationHint: String = "",
     val fingerprint: String = ""
 )

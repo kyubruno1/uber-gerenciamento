@@ -27,7 +27,16 @@ class SettingsStore(context: Context) {
         greenMinPerHour = prefs.getFloat("green_min_h", 45.0f).toDouble(),
         yellowMinPerHour = prefs.getFloat("yellow_min_h", 30.0f).toDouble(),
         greenMinNetProfit = prefs.getFloat("green_min_net", 8.0f).toDouble(),
-        overlayDurationSeconds = prefs.getInt("overlay_duration_s", 18),
+        overlayDurationSeconds = prefs.getInt("overlay_duration_s", 15),
+        overlayFontScale = prefs.getFloat("overlay_font_scale", 1.0f),
+        overlayOpacity = prefs.getFloat("overlay_opacity", 0.94f),
+        overlayWidthPercent = prefs.getInt("overlay_width_pct", 94),
+        overlayCompactMode = prefs.getBoolean("overlay_compact", false),
+        overlayShowPassengerRating = prefs.getBoolean("overlay_show_rating", true),
+        overlayShowMapButtons = prefs.getBoolean("overlay_show_maps", true),
+        offerNotificationsEnabled = prefs.getBoolean("offer_notifs_enabled", true),
+        passengerGreenMinRating = prefs.getFloat("pass_green_min", 4.85f).toDouble(),
+        passengerYellowMinRating = prefs.getFloat("pass_yellow_min", 4.70f).toDouble(),
         overlayEnabled = prefs.getBoolean("overlay_enabled", true),
         autoRecordEnabled = prefs.getBoolean("auto_record_enabled", true),
         diagnosticCaptureEnabled = prefs.getBoolean("diagnostic_capture", false)
@@ -48,6 +57,15 @@ class SettingsStore(context: Context) {
             .putFloat("yellow_min_h", s.yellowMinPerHour.toFloat())
             .putFloat("green_min_net", s.greenMinNetProfit.toFloat())
             .putInt("overlay_duration_s", s.overlayDurationSeconds)
+            .putFloat("overlay_font_scale", s.overlayFontScale)
+            .putFloat("overlay_opacity", s.overlayOpacity)
+            .putInt("overlay_width_pct", s.overlayWidthPercent)
+            .putBoolean("overlay_compact", s.overlayCompactMode)
+            .putBoolean("overlay_show_rating", s.overlayShowPassengerRating)
+            .putBoolean("overlay_show_maps", s.overlayShowMapButtons)
+            .putBoolean("offer_notifs_enabled", s.offerNotificationsEnabled)
+            .putFloat("pass_green_min", s.passengerGreenMinRating.toFloat())
+            .putFloat("pass_yellow_min", s.passengerYellowMinRating.toFloat())
             .putBoolean("overlay_enabled", s.overlayEnabled)
             .putBoolean("auto_record_enabled", s.autoRecordEnabled)
             .putBoolean("diagnostic_capture", s.diagnosticCaptureEnabled)
