@@ -32,12 +32,12 @@ class UberAccessibilityService : AccessibilityService() {
         if (pkg != UBER_DRIVER_PACKAGE) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventTimeMs < 220L) return
+        // Nunca descarta transição de tela/janela (evita perder oferta rápida ou aceite logo após recusa).
+        val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (!isWindowChange && now - lastEventTimeMs < 140L) return
         lastEventTimeMs = now
 
-        val root = rootInActiveWindow ?: return
-        val lines = mutableListOf<String>()
-        collectTexts(root, lines, depth = 0)
+        val lines = collectAllUberWindowTexts()
         if (lines.isEmpty()) return
 
         val repo = (application as? RotaApp)?.repository ?: return
@@ -58,6 +58,7 @@ class UberAccessibilityService : AccessibilityService() {
         }
 
         val events = tracker.onScreenParsed(parsed, settings, now)
+        val hasOfferShown = events.any { it is TrackerEvent.OfferShown }
         for (ev in events) {
             when (ev) {
                 is TrackerEvent.OfferShown -> {
@@ -71,7 +72,9 @@ class UberAccessibilityService : AccessibilityService() {
 
                 is TrackerEvent.OfferRefused -> {
                     repo.recordRefusedOffer(ev.offer, ev.evaluation)
-                    overlay.hide()
+                    if (!hasOfferShown) {
+                        overlay.hide()
+                    }
                 }
 
                 is TrackerEvent.RideAccepted -> {
@@ -88,7 +91,7 @@ class UberAccessibilityService : AccessibilityService() {
         }
 
         if (parsed.kind == ScreenKind.ONLINE_IDLE || parsed.kind == ScreenKind.ACTIVE_TRIP) {
-            if (events.none { it is TrackerEvent.OfferShown }) {
+            if (!hasOfferShown) {
                 overlay.hide()
             }
         }
@@ -102,6 +105,27 @@ class UberAccessibilityService : AccessibilityService() {
         if (::overlay.isInitialized) overlay.hide()
         (application as? RotaApp)?.repository?.setAccessibilityActive(false)
         super.onDestroy()
+    }
+
+    private fun collectAllUberWindowTexts(): List<String> {
+        val out = mutableListOf<String>()
+        // Lê tanto a janela ativa quanto janelas/popups interativos da Uber (ex.: card flutuante de oferta).
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching {
+            windows?.forEach { win ->
+                val r = win.root ?: return@forEach
+                if (r.packageName?.toString() == UBER_DRIVER_PACKAGE) {
+                    roots.add(r)
+                }
+            }
+        }
+        if (roots.isEmpty()) {
+            rootInActiveWindow?.let { roots.add(it) }
+        }
+        for (r in roots) {
+            collectTexts(r, out, depth = 0)
+        }
+        return out
     }
 
     private fun collectTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {

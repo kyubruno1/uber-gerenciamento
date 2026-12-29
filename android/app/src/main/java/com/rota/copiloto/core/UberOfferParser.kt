@@ -177,7 +177,7 @@ object UberOfferParser {
             }
         }
 
-        if (hasActiveKeyword) {
+        if (hasActiveKeyword && !hasIdleKeyword) {
             return ParsedScreen(ScreenKind.ACTIVE_TRIP, detectedFareHint = mainFare)
         }
 

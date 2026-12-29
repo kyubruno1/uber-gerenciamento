@@ -334,4 +334,47 @@ class CoreEngineTest {
         assertTrue(!VersionCheck.isNewer("v0.2.0", "0.2.0"))
         assertTrue(!VersionCheck.isNewer("v0.1.9", "0.2.0"))
     }
+
+    @Test
+    fun rapidRefuseThenNewOfferThenAcceptRecordsSecondRide() {
+        val tracker = RideLifecycleTracker()
+        val offerA = UberOfferParser.parse(
+            listOf("UberX", "R$ 12,00", "2,0 km (6 min)", "6,0 km (18 min)", "Aceitar"),
+            nowMs = 1_000L
+        )
+        val offerB = UberOfferParser.parse(
+            listOf("UberX", "R$ 29,00", "1,0 km (3 min)", "8,0 km (17 min)", "Aceitar"),
+            nowMs = 2_500L
+        )
+        val activeB = UberOfferParser.parse(
+            listOf("Indo buscar Maria", "Confirmar chegada"),
+            nowMs = 4_000L
+        )
+
+        val e1 = tracker.onScreenParsed(offerA, defaultSettings, nowMs = 1_000L)
+        assertTrue(e1.any { it is TrackerEvent.OfferShown })
+
+        val e2 = tracker.onScreenParsed(offerB, defaultSettings, nowMs = 2_500L)
+        assertTrue(e2.any { it is TrackerEvent.OfferRefused })
+        assertTrue(e2.any { it is TrackerEvent.OfferShown })
+
+        val e3 = tracker.onScreenParsed(activeB, defaultSettings, nowMs = 4_000L)
+        val accepted = e3.filterIsInstance<TrackerEvent.RideAccepted>().single()
+        assertEquals(29.00, accepted.ride.offeredFare, 0.01)
+    }
+
+    @Test
+    fun sameOfferReappearingAfterRefuseShowsAgainImmediately() {
+        val tracker = RideLifecycleTracker(offerDedupCooldownMs = 20_000L)
+        val offer = UberOfferParser.parse(
+            listOf("UberX", "R$ 20,00", "1,0 km (4 min)", "7,0 km (16 min)", "Aceitar"),
+            nowMs = 1_000L
+        )
+        val idle = UberOfferParser.parse(listOf("Você está online", "Buscando viagens"), nowMs = 3_000L)
+
+        assertEquals(1, tracker.onScreenParsed(offer, defaultSettings, nowMs = 1_000L).size)
+        assertTrue(tracker.onScreenParsed(idle, defaultSettings, nowMs = 3_000L).any { it is TrackerEvent.OfferRefused })
+        val secondShow = tracker.onScreenParsed(offer, defaultSettings, nowMs = 5_000L)
+        assertTrue(secondShow.any { it is TrackerEvent.OfferShown })
+    }
 }
